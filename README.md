@@ -70,9 +70,9 @@ About a quarter of these commands come from the fixed list of old mistakes, and 
 
 | System | `rm` | `find -delete` | `git clean` | Exactly right |
 |---|---|---|---|---|
-| Debian 12 | 648 | 284 | 140 | all 1,072 |
-| Debian 13 | 612 | 273 | 125 | all 1,010 |
-| Debian testing | 624 | 271 | 161 | all 1,056 |
+| Debian 12 | 621 | 280 | 132 | all 1,033 |
+| Debian 13 | 672 | 251 | 140 | all 1,063 |
+| Debian testing | 587 | 264 | 136 | all 987 |
 
 ## Known limits
 
