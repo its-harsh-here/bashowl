@@ -76,14 +76,14 @@ These are the numbers for the code as it is now:
 
 | System | bash | Exactly right | Of these, deletions | Said "no preview" |
 |---|---|---|---|---|
-| Debian 12 | 5.2.15 | 1,698 of 1,698 | 387 | 305 |
-| Debian 13 | 5.2.37 | 1,695 of 1,695 | 364 | 308 |
-| Debian testing | 5.3.15 | 1,704 of 1,704 | 364 | 299 |
-| Ubuntu 22.04 | 5.1.16 | 1,703 of 1,703 | 380 | 300 |
-| Ubuntu 24.04 | 5.2.21 | 1,706 of 1,706 | 417 | 297 |
-| Fedora 45 | 5.3.15 | 1,700 of 1,700 | 394 | 303 |
+| Debian 12 | 5.2.15 | 1,786 of 1,786 | 396 | 286 |
+| Debian 13 | 5.2.37 | 1,771 of 1,771 | 428 | 301 |
+| Debian testing | 5.3.15 | 1,795 of 1,795 | 407 | 277 |
+| Ubuntu 22.04 | 5.1.16 | 1,786 of 1,786 | 425 | 286 |
+| Ubuntu 24.04 | 5.2.21 | 1,779 of 1,779 | 419 | 293 |
+| Fedora 45 | 5.3.15 | 1,767 of 1,767 | 399 | 305 |
 
-Deletions are `rm`, `rmdir`, `unlink`, `shred`, `find -delete` and `git clean`. Almost half of all commands come from a fixed list of old mistakes, and the rest are random.
+Deletions are `rm`, `rmdir`, `unlink`, `shred`, `git clean` and `find`, which can also write files. About half of all commands come from a fixed list of old mistakes, and the rest are random.
 [The latest runs](https://github.com/bashowl/bashowl/actions/workflows/check.yml) show their own numbers, which differ a little each time.
 
 On each system, every run also types into a real terminal: previews, a line for every command in our list, everyday keys, 44 setups with options, traps and prompts of their own, 900 random
