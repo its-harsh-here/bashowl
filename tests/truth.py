@@ -1673,7 +1673,7 @@ KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
         'find src -type f -delete -size +1k && cp a.log new.txt',
         "find . -name '*.log' -delete > found.log",
         "find . -name '*.log' -delete -fprint found.log",
-        'find . -type d -delete -quit',
+        'find src -name src -type d -delete -quit',  # one folder that isn't empty: with more, the disk decides which comes first
         'find . -delete -xtype d -quit',
         'find link -follow -xtype l -delete',
         'find a.log nofile -delete -quit && cp b.log new.txt',

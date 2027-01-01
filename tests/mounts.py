@@ -29,7 +29,7 @@ CASES = {  # command: a row the preview must have
     'find box/in -xdev -delete': 'folders that still hold other files stay',
     'find box -type d -empty -delete': 'box/blank is where a disk or folder is attached, so it stays',
     'find box/free -delete': '',
-    'find pin -delete': 'disks or folders are attached at pin/file and pin/mine.bak, so these stay',
+    'find pin -delete': 'disks or folders are attached at pin/',  # the disk decides which comes first
     'find pin -name file -delete': 'pin/file is where a disk or folder is attached, so it stays',
     'sed -i s/o/0/ pin/file pin/free': 'pin/file is attached from somewhere else, so sed cannot replace it and stops there',
     'sed -i.bak s/o/0/ pin/file': 'pin/file is attached from somewhere else, so sed cannot replace it and stops there',
