@@ -4,6 +4,7 @@
 # make check-debian   the same inside Debian 12, 13 and testing with git and sudo, and with commands that delete files (podman or docker)
 # make check-others   the same inside Ubuntu 22.04, Ubuntu 24.04 and Fedora
 # make check-sudo     random commands behind sudo, doas, su, pkexec and bash -c on all six systems, and behind run0 on the three that have it (add -j2 -O)
+# make check-root     the random commands and the typing in root's shell, in containers of all six systems (add -j3 -O)
 # make check-typing   type into a real bash inside all six systems (add -j9 -O to run nine at once: 6 minutes)
 # make check-beside   type next to bash-completion, fzf, starship, bash-preexec and ble.sh inside the same six (add -j2 -O: 5 minutes)
 # make try        build docs/try-bashowl.sh, the one file people can try without installing
@@ -41,6 +42,15 @@ SUDO := $(foreach v,$(DEBIAN) $(OTHERS) 13-run0 testing-run0 fedora-run0,sudo.$v
 check-sudo: $(SUDO)
 $(SUDO): all
 	python3 tests/truth.py 1000 --image bashowl-test:$(patsubst sudo.%,%,$@) --made-up --wrapped --removals
+
+ROOT := $(foreach v,$(DEBIAN) $(OTHERS),root.$v)
+check-root: $(ROOT)
+$(ROOT): SYSTEM = bashowl-test:$(patsubst root.%,%,$@)
+$(ROOT): all
+	python3 tests/truth.py 1000 --image $(SYSTEM) --root --removals
+	python3 tests/live.py --image $(SYSTEM) --root
+	python3 tests/setups.py --image $(SYSTEM) --root
+	python3 tests/mirror.py 900 1 --image $(SYSTEM) --root
 
 TYPING := $(foreach v,$(DEBIAN) $(OTHERS),live.$v setups.$v mirror.$v lines.$v)
 check-typing: $(TYPING)
@@ -82,4 +92,4 @@ check-package: $(PACKAGE)
 $(PACKAGE):
 	python3 tests/package.py $(patsubst package.%,%,$@)
 
-.PHONY: all lists check check-debian check-others check-sudo $(SUDO) check-typing $(TYPING) check-beside $(BESIDE) try install deb check-package $(PACKAGE)
+.PHONY: all lists check check-debian check-others check-sudo $(SUDO) check-root $(ROOT) check-typing $(TYPING) check-beside $(BESIDE) try install deb check-package $(PACKAGE)

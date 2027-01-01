@@ -5,7 +5,7 @@
     sudo python3 tests/live.py FOLDER    inside an unpacked Debian system, with chroot
 
 Every run gets a new folder under /tmp. Nothing here deletes files.
-With --image the whole test runs in the container, as an ordinary user and without network. It sees src/ and tests/ and
+With --image the whole test runs in the container, as an ordinary user (with --root as root) and without network. It sees src/ and tests/ and
 can't change them. tests/images.py has the names of the images we build ourselves, such as bashowl-test:ubuntu-24.04.
 """
 
@@ -35,6 +35,8 @@ def contain():
     image = (sys.argv[at + 1 :] or sys.exit('--image needs a name, such as bashowl-test:13'))[0]
     root = not os.getuid()  # a test that root starts goes on as "nobody", as in truth.py
     user, group = (65534, 65534) if root else (os.getuid(), os.getgid())
+    if '--root' in sys.argv:  # in there, type into root's own shell
+        user = group = 0
     tool = shutil.which('docker' if root else 'podman') or shutil.which('docker') or sys.exit('This needs podman or docker.')
     if not os.path.exists(SRC + '/bashowl.so'):
         sys.exit('Build the plugin first: make')
@@ -49,7 +51,7 @@ def contain():
             sys.exit(f'Could not add the other tools to {image}. It must be a bashowl-test image, and this needs to reach github.com.')
         image = more
     run = [tool, 'run', '--rm', '--init', '--network', 'none', '--user', f'{user}:{group}', *keep, *see, image]
-    test = ['python3', '-B', '/opt/bashowl/tests/' + os.path.basename(sys.argv[0]), *sys.argv[1:at], *sys.argv[at + 2 :]]
+    test = ['python3', '-B', '/opt/bashowl/tests/' + os.path.basename(sys.argv[0]), *[x for x in sys.argv[1:at] + sys.argv[at + 2 :] if x != '--root']]
     sys.exit(subprocess.run(run + test).returncode)
 
 

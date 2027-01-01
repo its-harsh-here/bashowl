@@ -26,10 +26,13 @@ ap.add_argument('--removals', action='store_true')
 ap.add_argument('--only', default='', help='only these commands, as in chmod,chown')
 ap.add_argument('--made-up', action='store_true', help='only random commands, without the fixed list of old mistakes')
 ap.add_argument('--wrapped', action='store_true', help='put sudo, su -c, bash -c and the like before every command')
+ap.add_argument('--root', action='store_true', help="type everything in root's shell, in a container")
 ap.add_argument('--declined', action='store_true', help='print the commands that get no preview, and why')
 ap.add_argument('--match', default='', help='make up as many commands, but run only those with this text, as one that went wrong with that --seed')
 ap.add_argument('--show', type=int, default=12, help='how many misses to print')
 A = ap.parse_args()
+if A.root and not A.image.startswith('bashowl-test:'):
+    sys.exit('--root needs --image bashowl-test:NAME, because nothing may run as root on this computer.')
 R = random.Random(A.seed)
 SRC = PLUGIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src')
 if A.removals and not A.image:
@@ -2245,8 +2248,9 @@ def examples():  # the ones in the rules. What is outside their folder, or needs
 def sh(d, script, *a, answer='', root=False, env={}):  # the "|| exit" matters: never run a command anywhere but in its scratch folder. And no tar may fill the disk
     c = ['bash', '--norc', '-c', 'cd -- "$1" || exit\nshift\n' + ('ulimit -f 100000\n' if 'tar' in script else '') + script + '\nwait', 'x', d, *a]
     if INSIDE:
+        who = ['--user', '0'] if A.root and root else []
         return subprocess.run(
-            [*INSIDE[:-1], '-i', *[x for k, v in (ME | env).items() for x in ('-e', f'{k}={v}')], INSIDE[-1], *(['sudo', '-E'] if root else []), *c],
+            [*INSIDE[:-1], '-i', *who, *[x for k, v in (ME | env).items() for x in ('-e', f'{k}={v}')], INSIDE[-1], *(['sudo', '-E'] if root and not who else []), *c],
             capture_output=True,
             text=True,
             errors='surrogateescape',
@@ -2307,11 +2311,13 @@ def prepare(turn):  # everything random happens here, in order, so that a seed g
 
 def known(lines, wanted, shut='', mode=0o555):
     for k, c in [(k, c) for k in lines for c in lines[k] if (A.removals or k not in KNOWN_REMOVALS and not re.search(r'\brm ', c)) and (OURS or 'sudo ' not in c) and (not A.only or k in A.only.split(',')) and (GIT or k != 'git')]:
+        if A.root and re.search('/etc/|/root|-delete && ', c):  # for others these are refused. Root would change the container itself
+            continue
         D = f'{TOP}/known-{len(os.listdir(TOP))}'
         tree(D, full=True)
         if k.startswith('tar') or k in ('zip', 'unzip'):
             tree(D + '-packed', full=True)
-        yield k, c, D, [] if k in EXACT else [ZIPS if k in ('zip', 'unzip') else PACKED_KNOWN] if k in PACKERS else [True, True], [(f'{D}/{shut}', mode)] if shut else [], wanted
+        yield k, c, D, [] if k in EXACT else [ZIPS if k in ('zip', 'unzip') else PACKED_KNOWN] if k in PACKERS else [True, True], [(f'{D}/{shut}', mode)] if shut else [], '' if A.root else wanted  # what stops you rarely stops root
 
 
 def one(job):
@@ -2362,12 +2368,15 @@ def one(job):
     for p, m in locked:
         if os.path.exists(p):
             os.chmod(p, m)
-    root = ('root', '', '') in edits and not re.search(r'su - |pkexec (?!--keep)|run0 (?!.*(-D|--chdir))', c)  # root may see what these do in another folder, and nothing looks there
+    root = (A.root and not example or ('root', '', '') in edits) and not re.search(r'su - |pkexec (?!--keep)|run0 (?!.*(-D|--chdir))', c)  # root may see what these do in another folder, and nothing looks there
     for p, who, m in [e for e in edits if isinstance(e, tuple)]:
         if who and os.path.exists(p):  # packing may have taken it away
             subprocess.run([*INSIDE, 'sudo', 'sh', '-c', 'chown "$1" "$2"; [ ! "$3" ] || chmod "$3" "$2"', 'x', who, p, m], check=True)
     env = dict(HOME='/home/you') if example else dict(TMPDIR='./docs') if k == 'mktemp' else {}
-    deep = OURS and not example and k not in ('git', 'clean') and (k in EXACT and bool(edits) or k in PACKERS and "sudo " in c or bool(BEHIND.match(c)))
+    deep = OURS and not example and (root or k not in ('git', 'clean') and (k in EXACT and bool(edits) or k in PACKERS and "sudo " in c or bool(BEHIND.match(c))))
+
+    if A.root and k in ('git', 'clean'):  # git refuses to work for root in a folder of somebody else
+        subprocess.run([*INSIDE, 'sudo', 'chown', '-R', '0:0', D], check=True)
 
     def look():
         o = (root_snap if deep else snap)(D)
@@ -2437,7 +2446,7 @@ def one(job):
     when = {x: os.lstat(f'{D}/{x}').st_ctime_ns for x in first}
     top = os.stat(D).st_mode
     if 'does not write an archive to the screen' in out or k in PACKERS:  # here its output is no screen, so give it one
-        ran = sh(D, f'python3 -c {shlex.quote(SCREEN)} {shlex.quote(c)}')
+        ran = sh(D, f'python3 -c {shlex.quote(SCREEN)} {shlex.quote(c)}', root=root)
     else:
         ran = sh(D, bare + c, answer='y\n' * 99, root=root, env=env)
     asked = re.search('(rm: (remove|descend into)|(mv|cp|ln): (overwrite|replace|unwritable)) ', errors := ran.stderr) or k.startswith('tar') and re.search("^(add|extract) .*\\?", ran.stdout + ran.stderr, re.M)
@@ -2547,7 +2556,7 @@ with concurrent.futures.ThreadPoolExecutor(min(8, (os.cpu_count() or 2) * 2)) as
     if OURS and not A.made_up:
         jobs += [*known(KNOWN_BEHIND, 'right'), *known(KNOWN_BEHIND_DECLINED, 'declined'), *known(KNOWN_OTHERS, 'right', '.', 0o777), *known(KNOWN_OTHERS_DECLINED, 'declined', '.', 0o777), *known(KNOWN_UNSEEN, 'right', 'src', 0), *known(KNOWN_UNSEEN_DECLINED, 'declined', 'src', 0), *known(KNOWN_SHARED, 'right', 'b.log', 0o666), *known(KNOWN_SHARED_FOLDER, 'right', 'src', 0o777)]
     done = list(pool.map(in_time, jobs + [j for j in [prepare(t) for t in range(A.count)] if A.match in j[1]]))
-    shown = list(pool.map(in_time, examples() if A.removals and not A.made_up else []))
+    shown = list(pool.map(in_time, examples() if A.removals and not A.made_up and not A.root else []))
 per = collections.defaultdict(collections.Counter)
 for k, result, *_ in done:
     per[k][result] += 1
@@ -2555,7 +2564,7 @@ total = collections.Counter(r for _, r, *_ in done)
 touched = [c for _, _, t, c, _ in done + shown if t]
 print(', '.join(f"{k} {n['right']}/{n['right'] + n['wrong']}" for k, n in sorted(per.items())))
 print(
-    f"{A.image or 'this computer'}, seed {A.seed}{', with removals' if A.removals else ''}{'' if GIT else ', without git'}: {total['right']} of {total['right'] + total['wrong']} previews exactly right, {total['declined']} declined, {len(touched)} touched a file"
+    f"{A.image or 'this computer'}, seed {A.seed}{', in root' + chr(39) + 's shell' if A.root else ''}{', with removals' if A.removals else ''}{'' if GIT else ', without git'}: {total['right']} of {total['right'] + total['wrong']} previews exactly right, {total['declined']} declined, {len(touched)} touched a file"
 )
 if shown:
     n = collections.Counter(r for _, r, *_ in shown)
