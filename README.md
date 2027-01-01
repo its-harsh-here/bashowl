@@ -76,12 +76,12 @@ These are the numbers for the code as it is now:
 
 | System | bash | Exactly right | Of these, deletions | Said "no preview" |
 |---|---|---|---|---|
-| Debian 12 | 5.2.15 | 1,727 of 1,727 | 400 | 266 |
-| Debian 13 | 5.2.37 | 1,720 of 1,720 | 366 | 273 |
-| Debian testing | 5.3.15 | 1,745 of 1,745 | 401 | 248 |
-| Ubuntu 22.04 | 5.1.16 | 1,733 of 1,733 | 397 | 260 |
-| Ubuntu 24.04 | 5.2.21 | 1,738 of 1,738 | 405 | 255 |
-| Fedora 45 | 5.3.15 | 1,736 of 1,736 | 398 | 257 |
+| Debian 12 | 5.2.15 | 1,698 of 1,698 | 387 | 305 |
+| Debian 13 | 5.2.37 | 1,695 of 1,695 | 364 | 308 |
+| Debian testing | 5.3.15 | 1,704 of 1,704 | 364 | 299 |
+| Ubuntu 22.04 | 5.1.16 | 1,703 of 1,703 | 380 | 300 |
+| Ubuntu 24.04 | 5.2.21 | 1,706 of 1,706 | 417 | 297 |
+| Fedora 45 | 5.3.15 | 1,700 of 1,700 | 394 | 303 |
 
 Deletions are `rm`, `rmdir`, `unlink`, `shred`, `find -delete` and `git clean`. Almost half of all commands come from a fixed list of old mistakes, and the rest are random.
 [The latest runs](https://github.com/bashowl/bashowl/actions/workflows/check.yml) show their own numbers, which differ a little each time.
