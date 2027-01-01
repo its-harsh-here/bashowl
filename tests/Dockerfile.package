@@ -1,11 +1,12 @@
 # The three clean systems that tests/package.py needs. Its containers have no network, so everything is installed here.
 ARG BASE=debian:testing
+ARG NEWEST=debian:testing
 # 1. Only what every Debian build machine has, and what debian/control asks for. Anything it forgets makes the build fail.
 FROM $BASE AS builder
 COPY control /package/debian/control
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && cd /package && apt-get build-dep -y --no-install-recommends ./
-# 2. Makes the source package, and looks for mistakes in the result.
-FROM $BASE AS tools
+# 2. Makes the source package, and looks for mistakes in the result, always with the newest lintian.
+FROM $NEWEST AS tools
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential debhelper devscripts libfile-which-perl lintian xz-utils
 # 3. Installs the package and runs its tests. Nothing to build with in here.
 FROM $BASE AS user

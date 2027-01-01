@@ -1,0 +1,41 @@
+# Builds the Debian packages for amd64 and arm64, each on a computer of that kind, and tries them: lintian, installing in a plain
+# Debian 13 and testing, and the package's own tests. The packages are at the bottom of the run's page, for 90 days.
+# It runs for every tag such as v1.0, for every pull request, and by hand: on the page "Actions", pick "packages" and "Run workflow".
+# It publishes nothing.
+name: packages
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash # with pipefail, as in check.yml
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    runs-on: ${{ matrix.computer }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, computer: ubuntu-24.04 }
+          - { arch: arm64, computer: ubuntu-24.04-arm }
+    env:
+      ARCH: ${{ matrix.arch }}
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build, lintian, install and the package's own tests
+        run: python3 tests/package.py $ARCH --system 13 --tag "$TAG" | tee numbers
+      - name: Show the numbers
+        if: ${{ !cancelled() }}
+        run: (echo '```'; cat numbers; echo '```') >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/package-${{ matrix.arch }}/bashowl_*.deb
+          archive: false # the package itself, not a zip with the package in it
+          if-no-files-found: error

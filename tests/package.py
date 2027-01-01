@@ -3,16 +3,32 @@
 
     python3 tests/package.py            in Debian testing (podman or docker)
     python3 tests/package.py i386       the same in a 32-bit Debian, which a 64-bit PC can run too
+    python3 tests/package.py arm64 --system 13     for computers with a 64-bit ARM processor, and built in Debian 13; run it on one
+    python3 tests/package.py --tag v0.9-beta1      stop unless debian/changelog is about that release
 
 It makes the source package from the files in this folder, builds it in a clean Debian that has only what debian/control asks for, looks
-at the result with lintian, installs it in another clean Debian, and runs the tests in debian/tests there. The packages end up in build/package-amd64 or build/package-i386.
+at the result with lintian, installs it in a plain Debian of that version and of each newer one, and runs the tests in debian/tests in
+one more. The packages end up in build/package-amd64, build/package-i386 or build/package-arm64.
 """
 
-import os, re, shutil, subprocess, sys
+import argparse, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ARCH = (sys.argv[1:] or ['amd64'])[0]
-BASE = {'amd64': 'debian:testing', 'i386': 'docker.io/i386/debian:testing'}.get(ARCH) or sys.exit(f'This knows amd64 and i386, not {ARCH}.')
+SYSTEMS = ['12', '13', 'testing']  # oldest first
+parser = argparse.ArgumentParser()
+parser.add_argument('arch', nargs='?', default='amd64', choices=['amd64', 'i386', 'arm64'])
+parser.add_argument('--system', default='testing', choices=SYSTEMS)
+parser.add_argument('--tag')
+args = parser.parse_args()
+ARCH = args.arch
+DEBIAN = 'docker.io/i386/debian:' if ARCH == 'i386' else 'debian:'
+with open(HERE + '/debian/changelog') as f:
+    newest = f.readline().strip()
+draft = ') UNRELEASED;' in newest
+if args.tag:
+    version = args.tag.removeprefix('v').replace('-', '~')  # v0.9-beta1 is 0.9~beta1 in Debian, which sorts before 0.9
+    if draft or not re.match(rf'bashowl \({re.escape(version)}(\+ds)?-', newest):
+        sys.exit(f'The tag {args.tag} needs version {version} at the top of debian/changelog, and not UNRELEASED. It says: {newest}')
 PLATFORM = '--platform=linux/' + {'i386': '386'}.get(ARCH, ARCH)  # podman refuses a 32-bit image unless it is asked for
 OUT = f'{HERE}/build/package-{ARCH}'
 ROOT = not os.getuid()
@@ -23,7 +39,11 @@ ME = '65534:65534' if ROOT else f'{os.getuid()}:{os.getgid()}'  # an ordinary us
 def start(image, script, user=ME):
     keep = ['--userns=keep-id'] if TOOL.endswith('podman') and user == ME else []
     run = [TOOL, 'run', PLATFORM, '--rm', '--init', '--network', 'none', '--user', user, *keep, '-e', 'HOME=/nonexistent', '-v', f'{OUT}:/out:z', '-w', '/out']
-    return subprocess.Popen([*run, f'bashowl-package:{image}-{ARCH}', 'sh', '-euc', script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return subprocess.Popen([*run, image, 'sh', '-euc', script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def ours(name):
+    return f'bashowl-package:{name}-{args.system}-{ARCH}'
 
 
 def finish(what, run):
@@ -36,8 +56,8 @@ def finish(what, run):
     return text
 
 
-build = [TOOL, 'build', PLATFORM, '-q', '--network=host', f'--build-arg=BASE={BASE}', '-f', HERE + '/tests/Dockerfile.package']
-images = [subprocess.Popen([*build, '--target', n, '-t', f'bashowl-package:{n}-{ARCH}', HERE + '/debian'], stdout=subprocess.DEVNULL) for n in ('builder', 'tools', 'user')]
+build = [TOOL, 'build', PLATFORM, '-q', '--network=host', f'--build-arg=BASE={DEBIAN}{args.system}', f'--build-arg=NEWEST={DEBIAN}testing', '-f', HERE + '/tests/Dockerfile.package']
+images = [subprocess.Popen([*build, '--target', n, '-t', ours(n), HERE + '/debian'], stdout=subprocess.DEVNULL) for n in ('builder', 'tools', 'user')]
 if any([p.wait() for p in images]):
     sys.exit('Could not build the images from tests/Dockerfile.package. They need to reach deb.debian.org.')
 shutil.rmtree(OUT, ignore_errors=True)
@@ -51,7 +71,7 @@ for name in filter(None, names):  # what git knows or would add, with changes th
         shutil.copy2(f'{HERE}/{name}', f'{OUT}/tree/bashowl/{name}')
 
 # mk-origtargz leaves out what debian/copyright excludes, exactly as it will with a release from GitHub.
-finish('source', start('tools', '''
+finish('source', start(ours('tools'), '''
 cp -r tree/bashowl /tmp/ && cd /tmp/bashowl
 version=$(dpkg-parsechangelog -S Version); version=${version%-*}
 tar -czf /tmp/release.tar.gz --exclude=./debian --transform "s,^\\.,bashowl-$version," .
@@ -61,21 +81,32 @@ cp -r debian /tmp/source/
 cd /tmp/source && dpkg-source --build .
 cp /tmp/bashowl_*.orig.tar.xz /tmp/bashowl_*.debian.tar.xz /tmp/bashowl_*.dsc /out/
 '''))
-finish('build', start('builder', '''
+finish('build', start(ours('builder'), '''
 mkdir /tmp/build && cp bashowl_* /tmp/build/ && cd /tmp/build
 dpkg-source --extract bashowl_*.dsc source
 cd source && dpkg-buildpackage --no-sign
 cp ../bashowl* /out/   # dpkg-buildpackage made the source package again, so take that one too
 '''))
-print(f'{ARCH}: builds from source, without network, with only what debian/control asks for')
+print(f'{ARCH}: builds from source in Debian {args.system}, without network, with only what debian/control asks for')
 
 # These two don't need each other, so they run side by side.
-look = start('tools', 'lintian --info --tag-display-limit 0 --fail-on none *.changes')
-test = start('user', 'autopkgtest --user tester *.deb *.dsc -- null', user='0:0')
+look = start(ours('tools'), 'lintian --info --tag-display-limit 0 --fail-on none *.changes')
+test = start(ours('user'), 'autopkgtest --user tester *.deb *.dsc -- null', user='0:0')
+# Plain images, with nothing that a test needs: what the package forgets to ask for is missing here. This also finds a package that
+# only works where it was built.
+plain = {system: start(f'{DEBIAN}{system}', '''
+cp bashowl_*.deb /tmp/ && cd /tmp
+apt-get install -y ./bashowl_*.deb
+echo one > a && echo two > b
+echo '. /usr/share/bashowl/bashowl.bash' > .bashrc
+HOME=/tmp TERM=xterm bash -ic 'bashowl explain "mv a b"' | tee said
+grep -q 'overwrites 1 file' said
+''', user='0:0') for system in SYSTEMS[SYSTEMS.index(args.system):]}
+for system, run in plain.items():
+    finish(f'install-{system}', run)
+print('installs and shows a preview in a plain Debian:', ', '.join(plain))
 said = finish('lintian', look)
 found = re.findall(r'^[EW]: .*', said, re.M)
-with open(HERE + '/debian/changelog') as f:
-    draft = ') UNRELEASED;' in f.readline()
 later = [l for l in found if draft and ('initial-upload-closes-no-bugs' in l or 'wrong-bug-number-in-closes #NNNNNN' in l)]  # the number comes with the message to Debian
 found = [l for l in found if l not in later]
 tested = finish('autopkgtest', test)
