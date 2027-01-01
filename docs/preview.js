@@ -167,6 +167,7 @@ const Preview = (() => {
       warn: [],
       note: [],
       copies: [],
+      kept: [],
       edits: new Map(),
       what: '',
       lines: 0,
@@ -361,7 +362,7 @@ const Preview = (() => {
         try {
           re = new RegExp(m[2].replace(/[+?(){}|]/g, '\\$&'), m[4]);
         } catch {
-          return { ...st, why: 'sed would report an error, or the script touches other files' };
+          return { ...st, why: 'this demo only knows simple sed scripts' };
         }
         const seen = new Set();
         for (const p of rest) {
@@ -379,7 +380,8 @@ const Preview = (() => {
           }
           if (suffix) {
             const b = p + suffix;
-            (at(f, b) ? st.over : st.make).push(b);
+            if (at(f, b)) st.over.push(b);
+            st.kept.push([p, b]);
             st.copies.push([clean(p), clean(b)]);
           }
           const was = e.text.split('\n'),
@@ -500,6 +502,8 @@ const Preview = (() => {
     else if (st.moved.length)
       out.push(['p', `moves ${st.moved.length} items to ${st.moved[0][1].replace(/\/[^/]*$/, '')}/`]);
     if (st.over.length) out.push(['r', sentence('overwrites', st.over, f)]);
+    if (st.kept.length === 1) out.push(['g', `keeps the old ${st.kept[0][0]} as ${st.kept[0][1]}`]);
+    else if (st.kept.length) out.push(['g', `keeps ${st.kept.length} old files under new names, such as ${st.kept[0][1]}`]);
     if (st.make.length) {
       const g = new Map(f);
       for (const [a, b] of st.copies) if (!g.has(b)) g.set(b, f.get(a));

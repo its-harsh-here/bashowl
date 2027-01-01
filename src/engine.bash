@@ -110,7 +110,7 @@ _owl_enough() { # looks at no more names than we count
   (( ${#args[@]} > BASHOWL_LIMIT )) && { args=("${args[@]:0:BASHOWL_LIMIT}"); more=1 last=maybe; }
 }
 # Reads options the way getopt_long does, for commands that take values. Each word of the first argument is LETTERS/LONG:
-# "f/force S:/suffix: u/update:: i/ /debug". One : means that a value must follow, two that it can, after =.
+# "f/force S:/suffix: u/update:: i/ /debug i::/in-place::". One : means that a value must follow, two that it can, after = or right behind the letter.
 # flags gets the long name, as in --suffix=.bak, or the letter where there is no long one. args gets everything else.
 _owl_getopt() {
   local spec=$1 o w l v r=() i hit only= exact; shift; args=() flags=()
@@ -140,7 +140,8 @@ _owl_getopt() {
         v=${w:0:1} w=${w:1} l=; for o in $spec; do [[ ${o%%/*} == *"$v"* && $v != [:/] ]] && { l=$o; break; }; done
         [[ $l ]] || { _owl_fails "$cmd stops with an error: it does not know -$v"; return 1; }
         o=-$v; [[ ${l#*/} ]] && { o=${l#*/}; o=--${o%%:*}; }
-        if [[ ${l%%/*} == *: ]]; then
+        if [[ ${l%%/*} == *:: ]]; then o+="=$w" w=
+        elif [[ ${l%%/*} == *: ]]; then
           [[ $w ]] || { (( ++i < ${#r[@]} )) || { _owl_fails "-$v needs a word after it"; return 1; }; w=${r[i]}; }
           o+="=$w" w=
         fi
@@ -182,6 +183,24 @@ _owl_hidden() { # a name that seems not to be there: or may you only not look? T
 _owl_missing() { # a name that is not there: is it a pattern that matched nothing?
   _owl_hidden "$1" && return
   if [[ ! $1 ]]; then _owl_fails "an empty name does not exist"; elif [[ $1 == *[*?[]* ]]; then _owl_fails "nothing matches $1"; else _owl_fails "$1 does not exist"; fi
+}
+_owl_opens() { # names... : files that a command opens for writing before it does anything else. Fails at the first one it cannot open
+  local f d l=() keys=() bad=
+  for f in "$@"; do
+    [[ $f == /dev/std@(out|err) ]] && continue
+    if [[ -L $f ]]; then [[ -e $f ]] || { why="$f is a broken link"; return 1; }; f=$(realpath -- "$f"); f=${f#"$PWD"/}; fi
+    d=.; [[ $f == */* ]] && d=${f%/*} && d=${d:-/}
+    if [[ ! $f ]]; then bad="a file to write to has no name"
+    elif [[ ! -d $d ]]; then _owl_hidden "$d" && return 1; bad="there is no folder $d"
+    elif [[ -d $f ]]; then bad="$f is a folder"
+    elif [[ -c $f || -b $f || -p $f ]]; then continue
+    elif [[ $root && ! -x $d ]]; then why="you may not look inside $d"; return 1
+    elif [[ ! $root ]] && { [[ ! -x $d ]] || { [[ -e $f ]] && [[ ! -w $f ]]; } || { [[ ! -e $f ]] && [[ ! -w $d ]]; }; }; then bad="you may not write to $f"; fi
+    [[ $bad ]] && break; l+=("$f")
+  done
+  _owl_once "${l[@]}" || return
+  for f in "${reply[@]}"; do if [[ -e $f ]]; then over+=("$f"); else make+=("$f"); fi; done
+  [[ ! $bad ]] || { _owl_fails "$bad, so $cmd stops"; return 1; }
 }
 _owl_empty() { [[ -z $(find "${1/#-/./-}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]]; }
 

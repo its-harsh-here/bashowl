@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What do rm, rmdir and mv do to a folder where a disk is attached? Each preview is compared with a real run, in a container with two small disks in memory.
+"""What do rm, find -delete, rmdir and mv do to a folder where a disk is attached? Each preview is compared with a real run, in a container with two small disks in memory.
 
     python3 tests/mounts.py                  Debian 13
     python3 tests/mounts.py 12 testing       other systems; the names are in tests/images.py
@@ -24,6 +24,11 @@ CASES = {  # command: a row the preview must have
     'rm -rf box/free': '',
     'rm -rf --preserve-root=all box': 'no preview: --preserve-root=all with attached disks is not covered yet',
     'rm -rf --preserve-root=all box/free': '',
+    'find box -delete': 'disks or folders are attached at box/',
+    'find box/in -delete': 'box/in/disk is where a disk or folder is attached, so it stays',
+    'find box/in -xdev -delete': 'folders that still hold other files stay',
+    'find box -type d -empty -delete': 'box/blank is where a disk or folder is attached, so it stays',
+    'find box/free -delete': '',
     'rmdir box/free box/blank': 'box/blank is where a disk is attached, so rmdir cannot delete it',
     'mv --no-copy box/f box/in/disk': 'box/in/disk/f is on another disk, so mv will refuse',
     'cp -l box/f box/in/disk': 'box/f is on another disk, so it cannot get a second name there',

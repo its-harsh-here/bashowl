@@ -8,7 +8,7 @@ One line for each choice, newest last.
 - Commands that change only the current shell, such as `cd` and `alias`, are kind 4: nothing is lost when the terminal closes.
 - The dim line for commands without a preview is a box in 0.2, because it needs that list.
 - `find -delete` is previewed by the same `find`, with `-delete` swapped for printing the name in the same place, so find itself decides what matches.
-- `find -delete` gets no preview when a match depends on what is already gone: `-quit`, `-links`, `-xtype` other than `l`, folders inside each other, or `-empty` on a folder that empties on the way.
+- `find -delete` gets no preview when a match depends on what is already gone: `-links` with other names of a file, `-xtype` or `-L` with links to what goes, or folders inside each other. For `-empty`, the preview works out itself which folders empty on the way.
 - `rm` and `chmod` work through their names in order, so the preview does too. When a name goes through a link or `..`, the answer is "no preview".
 - `sed -i` with a file that comes up twice, or that is also another one's backup, gets no preview: the second pass reads what the first one wrote.
 - Every run of tests/truth.py also tries a fixed list, `KNOWN`, with every mistake we made once. A random test alone can miss them.
@@ -33,7 +33,7 @@ One line for each choice, newest last.
 - `mv` and `cp` with a name behind a link or `..` get no preview when a folder or link before it moves first, as with `rm`. This also covers a name that only exists once an earlier one has landed.
 - `<` and `>` are read in the order they are written, as bash does. What an earlier `>` emptied stays in the preview when a later one can't be opened.
 - `>` onto a file that the command itself works on gets no preview, because bash empties it first.
-- `sed -i` with `q` and more than one file gets no preview: sed stops at the first file where q runs, and which one depends on the text.
+- `sed -i` with `q` and more than one file: in our trial run q gets an exit code of its own, so we see at which file sed stops.
 - What follows `||` is shown when nobody can know how the first part ends, as after `sed` without `-i`, with the note "only if the part before || fails".
 - The plugin keeps the text of engine.bash and only the copies of the shell run it. A preview takes about 3 ms longer, a new terminal opens about 3 ms sooner, and Tab, `set` and `declare -F` show nothing of ours but the command `bashowl`.
 - tests/mirror.py gives the plain bash a command named `bashowl` too, so that Tab must offer exactly the same in both.
@@ -156,3 +156,8 @@ One line for each choice, newest last.
 - With `<<`, the first line is judged like any other, because the text after it only becomes input. Several lines at once, pasted or from the history, get "no preview".
 - After `git`, a word that is still being typed shows a line only when `git --list-cmds` knows it. That only prints names.
 - `vim` is in the list, because vim.tiny is and most people type the other name.
+- A sed script is only ever tried with `sed --sandbox`, which refuses to write files or run programs. When it refuses, bashowl reads the script itself, takes `w` out, puts the text of the file in for `r`, and asks the sandbox again. So a mistake in our reading can't write anything.
+- Every trial run of sed stops after a second, 9 MB or 1 GB of memory, because a script can loop forever.
+- `find` is asked about mistakes with a starting point that can't exist, `/dev/null/x`: it reads all its words first, and then finds nothing to look at.
+- `find -fprint x -delete` gets no preview when x lies in a folder that find looks through, because find may delete x again.
+- `find -exec` stays "no preview" until 0.5, where the command behind it is looked into.

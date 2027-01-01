@@ -290,7 +290,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `file` | file | 4 | yes |  |
 | `filefrag` | e2fsprogs | 4 | yes |  |
 | `fincore` | util-linux-extra | 4 | yes |  |
-| `find` | findutils | 1 | partly | only -delete; -exec, -fprint, -quit, -links, -L and a few mixes with -empty or -xtype are declined |
+| `find` | findutils | 1 | partly | every option but -exec and -ok, which need 0.5; still to come with 0.6: root's shell. With -delete, -files0-from, links with -L and a few mixes are declined |
 | `findfs` | util-linux | 4 | yes |  |
 | `findmnt` | util-linux | 4 | yes |  |
 | `flock` | util-linux | 5 | no |  |
@@ -628,7 +628,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `scriptlive` | bsdutils | 5 | no |  |
 | `scriptreplay` | bsdutils | 5 | no |  |
 | `sdiff` | diffutils | 1 | no | only -o writes a file |
-| `sed` | sed | 1 | partly | only -i; -f, -l, --posix, --debug, --follow-symlinks, and a script with q for several files are declined |
+| `sed` | sed | 1 | partly | every option; still to come with 0.6: root's shell. Scripts that run programs (e), read line by line (R) or come from a pipe are declined |
 | `select-editor` | sensible-utils | 1 | no |  |
 | `sendmail` | exim4-daemon-light * | 5 | no |  |
 | `sensible-browser` | sensible-utils | 5 | no |  |

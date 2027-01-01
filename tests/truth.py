@@ -492,22 +492,38 @@ def one_cmd():
         return k, f'{k} ' + mix(opts, words if k == 'ln' and R.random() < 0.15 else words + [to])
     if k == 'sed':
         scripts = ['s/foo/bar/', 's/=/: /g', '2d', '/host/d', "'s/[0-9]+/N/'", 's/zzz/y/', "'$d'", "'s/a$/b/;s/`x`/y/'", '"s/host/$p/"', '1!d', '5q', "'s/o/0/gp'"]
-        more = options(['-n', '-E', '-r', '-s', '-u', '--quiet', '--regexp-extended'], ['-z', '-l 5', '--posix', '--debug', '--follow-symlinks'])
-        inplace = R.choice(['-i', '-i', '-i', '-i.bak', '-in', '-Ei', '-ni', '--in-place', '--in-place=.old', '-i.log'])
-        opts = [inplace] + more
+        out = lambda: R.choice(['new.txt', 'new.txt', 'src/new', 'nodir/x', 'notes.txt', 'a.log', 'docs', 'link.txt', '/dev/stdout', './new.txt', "'  my new'"]).strip("'")
+        into = lambda: R.choice(['notes.txt', 'b.log', 'nofile', 'a.log', 'my file.txt', 'src', 'list.sed', 'link.txt', 'ends'])
+        rich = [  # scripts that use most commands, and those that touch files
+            lambda: f"'/host/w {out()}'",
+            lambda: f"'s/port/PORT/w {out()}'",
+            lambda: f"-n '/a/,/e/{{s/=/ /gpw {out()}\n}};$p;w {out()}'",
+            lambda: f"'3r {into()}'",
+            lambda: f"'/[/p]/r {into()}\n$a\\\n  the end\\\n\\twice'",
+            lambda: f"'R {into()}'",
+            lambda: R.choice(['q', '3q', '2Q', '1q5', "'/host/q'", "'/path/Q1'", "'/name/{s/=/q/;q}'", "'$!N;/foo.*foo/q;P;D'", "'2,4!{/port/q0}'", "'20q;s/q/Q/'", "'$q7'"]),
+            lambda: R.choice(["'$!N;s/\\n/+/'", "'1h;1!H;$!d;x'", "'x;p;x'", "'G;h'", "'/port/,/name/c\\\nchanged'", "'1i\\\n  top'", "'a w x'", "'$a q'", "'0~3d'", "'2,~4s/./X/'", "'/foo/I,+1d'", 'y/abc/xyz/', "'y,/,|,;s,/,|,'"]),
+            lambda: R.choice(["':a;s/^.\\{1,20\\}$/ &/;ta'", "'N;N;s/\\n/,/2;P;D'", '=', 'l', "'l 20'", 'F', "'n;d'", "'$!d'", 'd', "'s/.*//'", "'s/\\(.*\\)=\\(.*\\)/\\2=\\1/'", "'s/[/=]/w x/2'", "'\\,host,{s,o,0,;b};s/e/3/g'", "'s/[^]/]*$/w/M'", "'/a/b end;s/o/w/;:end'", 'z', "'#n\np;p'", "'2{};s/$/\\r/'"]),
+            lambda: R.choice(['s/a', "'1{p'", "'p;}'", 'k', "'s/a/b/k'", "'b nowhere'", "''", "' '", "'s/\\(/x/'", "'w'", "'r'", "'5,w x'", "'1e echo hi'", "'s/host/echo hi/e'", 'e', "'s/a/b/;e'"]),
+        ]
+        one_script = lambda: R.choice(scripts) if R.random() < 0.5 else R.choice(rich)()
+        more = options(['-n', '-E', '-r', '-s', '-u', '--quiet', '--regexp-extended'], ['-z', '-l 5', '--posix', '--debug', '--follow-symlinks', '--follow-symlinks', '-b', '--null-data', '--line-length=9', '--sandbox', '--unb', '-k', '--s', '--zero-terminated'])
+        inplace = R.choice(['-i', '-i', '-i', '-i.bak', '-in', '-Ei', '-ni', '--in-place', '--in-place=.old', '-i.log', "-i'docs/*'", "-i'*~'", "-i'old_*'", '-i/x', "-i'nodir/*.x'", '--in-pl=.b'])
+        opts = [inplace] * (R.random() < 0.85) + more + ['-i'] * (R.random() < 0.04)
         R.shuffle(opts)
         files = R.choice(
             [lambda: names([1, 1, 2])] * 4
-            + [lambda: [fl()], lambda: [fl(), fl()], lambda: ['a.log', 'a.log.bak']]
+            + [lambda: [fl()], lambda: [fl(), fl()], lambda: ['a.log', 'a.log.bak'], lambda: [fl(), 'nofile', fl()], lambda: [] if R.random() < 0.3 else [fl()]]
             + new(['*.txt'], ['*.log'], ['src/*.c'], ['$n', '$t'])
         )()
         if R.random() < 0.12:
             p = R.choice(['a.log', 'b.log', 'notes.txt', 'src/main.c'])
             files = [spell(p), spell(p)]
-        if R.random() < 0.3:
-            opts += ['-e ' + R.choice(scripts) for _ in range(R.choice([1, 2]))]
+        if R.random() < 0.35:
+            file = lambda: R.choice(['-f list.sed', '-flist.sed', '--file=src/w.sed', '-f q.sed', '-f nofile', '-f src', '-f notes.txt'])
+            opts += [file() if R.random() < 0.4 else R.choice(['-e ', '-e ', '--expression=']) + re.sub('^-n ', '', one_script()) for _ in range(R.choice([1, 1, 2]))]
             return k, 'sed ' + mix(opts, files)
-        return k, 'sed ' + mix(opts, [R.choice(scripts)] + files)
+        return k, 'sed ' + mix(opts, [one_script()] + files)
     if k == 'chmod':
         mode = R.choice(MODES)
         words = [mode] + names([1, 1, 2])
@@ -612,24 +628,36 @@ def one_cmd():
         files = names([1, 1, 2]) + R.choice([[], [], ['new.txt'], ['nodir/x'], ['/dev/null'], ['src'], ['new.txt', './new.txt']])
         return k, f"{R.choice(['echo hi', 'ls', 'cat a.log'])} | tee " + mix(options(['-a', '-a', '-i', '--append'], ['-p', '--output-error=warn']), files)
     if k == 'find':
-        roots = R.choice([['.'], ['src'], ['build'], ['src', 'docs'], ['./build'], ['$args'], [], ['link'], ['link/'], ['./'], ['other'], ['nofile', 'src'], related()])
+        roots = R.choice([['.'], ['src'], ['build'], ['src', 'docs'], ['./build'], ['$args'], [], ['link'], ['link/'], ['./'], ['other'], ['nofile', 'src'], ['empty'], related()])
         tests = ["-name '*.log'", "-name '*.txt'", '-type f', '-type f', '-type d', '-type l', '-empty', '-size +200c', "-name '*.[ch]'", "-name 't*'", '-iname SRC']
         tests += ["-path '*/inc*'", '-name inc', '-writable', '-perm -u+w', '-newer a.log', '-mtime -1', '-samefile b.log', '-print', '-print0', "-printf '%p\\n'", '-links 1', '-true']
+        tests += ['-links +1', '-xtype f', '-xtype l', '-xtype d', '-readable', '-executable', '-ls', "-regex '.*/[a-m]*'", '-type f,l', "-lname '*t*'", '-user nobody', '-nouser', '-uid +5', '-amin +9999', '-newermt 2001-09-09', "-wholename '*c*'", '-false', '-size -1k']
+        write = lambda: R.choice(['-fprint', '-fprint', '-fprint0', '-fls']) + ' ' + f if R.random() < 0.8 else f"-fprintf {f} '%p %s\\n'"
+        out = ['new.txt', 'new.txt', 'found.log', 'docs/new.txt', 'nodir/x', 'a.log', 'notes.txt', 'src', '/dev/stdout', 'link.txt', './new.txt']
         l = []
         for _ in range(R.choice([0, 1, 1, 2, 2, 3])):
             t = R.choice(['', '', '', '! ', '-not ']) + R.choice(tests)
             if R.random() < 0.15:
                 t = f'\\( {t} -o {R.choice(tests)} \\)'
             l.append(t)
-        l.insert(R.choice([len(l), len(l), R.randint(0, len(l))]), '-delete')
-        if R.random() < 0.05:
-            l.insert(R.randint(0, len(l)), R.choice(['-prune', '-quit', '-delete']))
+        quiet = R.random() < 0.25  # only a list, and nothing is deleted
+        if not quiet:
+            l.insert(R.choice([len(l), len(l), R.randint(0, len(l))]), '-delete')
+        for _ in range(R.choice([1, 1, 2]) if quiet else R.random() < 0.15):
+            f = R.choice(out)
+            l.insert(R.randint(0, len(l)), write())
+        if R.random() < 0.1:
+            l.insert(R.randint(0, len(l)), R.choice(['-prune', '-quit', '-quit', '-delete'][: 3 if quiet else 4]))
+        if R.random() < 0.04:
+            l.insert(R.randint(0, len(l)), R.choice(['-bogus', '-name', '-type q', '-version', '--help', 'src', '-user nosuch', "-printf '%p%'", '-newer nofile', '-files0-from nofile', '-exec true \\;', '\\(']))
         for i in range(len(l) - 1, 0, -1):
             if R.random() < 0.15:
-                l.insert(i, R.choice(['-o', '-o', '-a', ',']))
-        for o in options(['-maxdepth 1', '-mindepth 1', '-maxdepth 2', '-depth'], ['-xdev', '-daystart', '-noleaf']) if R.random() < 0.3 else []:
+                l.insert(i, R.choice(['-o', '-o', '-a', ',', '-or', '-and']))
+        for _ in range(R.choice([0, 0, 0, 1, 1, 2])):
+            o = R.choice(['-maxdepth 1', '-mindepth 1', '-maxdepth 2', '-depth', '-d'] * 2 + ['-xdev', '-daystart', '-noleaf', '-mount', '-follow', '-ignore_readdir_race', '-nowarn', '-regextype egrep'])
             l.insert(R.choice([0, 0, R.randint(0, len(l))]), o)
-        return k, ' '.join(['find', *roots, *l])
+        lead = R.choice(['-L', '-H', '-P', '-O3', '-O1', '-D tree', '-L -O2', '--']).split(' ') if R.random() < 0.12 else []
+        return k, ' '.join(['find', *lead, *roots, *l])
     if k == 'rmdir':
         d = R.choice(['src/inc', 'build/tmp', 'docs/img', 'empty', 'empty/inside', 'other/docs', 'link', 'src', './empty/inside', 'docs/../empty', '-dir'])
         words = R.choice([[d], [spell('empty'), d], [d, os.path.dirname(d) or d], ['empty', 'empty'], names([1, 2]), ['empty/.'], ['empty/inside', 'empty'], ['empty', 'empty/inside']])
@@ -1002,6 +1030,33 @@ KNOWN = {
     ],
     'sed': [
         'sed -i 1d a.log b.log',
+        'sed -i.bak -i 1d a.log',
+        'ln a.log a.log.bak; sed -i.bak 1d a.log',
+        "sed -i 'w new.txt' a.log --bogus",
+        'sed 1d nofile a.log && cp a.log new.txt',
+        'sed 1d src && cp a.log new.txt',
+        "sed '/[/p]/r notes.txt' a.log && cp a.log new.txt",
+        "sed -n 'w new.txt' nofile && cp a.log b.log",
+        'sed -i 1d || cp a.log new.txt',
+        'sed -i 2q a.log b.log',
+        'sed -i 2q3 a.log b.log || cp a.log new.txt',
+        "sed -i -e 1d -e '/x/Iq' a.log b.log",
+        "sed -n 'w b.log' b.log",
+        "sed 's/a/b/w new.txt' a.log",
+        'sed -i "r notes.txt" a.log',
+        "sed -i 's/x/y/' a.log nofile b.log || cp a.log new.txt",
+        'sed -i -z s/=/:/ a.log',
+        'sed -n -i p a.log',
+        'sed -i -n /nothing/p a.log',
+        "sed -i'docs/*' 1d a.log",
+        "sed -i'old_*' 1d src/main.c || cp a.log new.txt",
+        'sed -i --follow-symlinks 1d link.txt',
+        'sed -i --follow-symlinks 1d lost a.log',
+        'sed -i 1d closed a.log || cp b.log new.txt',
+        'sed -i s/a a.log || cp a.log new.txt',
+        "sed -i 's/[/]/w x/' a.log",
+        "sed -i 'a w x' a.log",
+        "sed -i '1{w new.txt\n}' a.log b.log",
         'sed -i.bak 1d a.log b.log',
         'sed -i 1d notes.txt link.txt',
         'sed -i 1d a.log src b.log',
@@ -1391,6 +1446,32 @@ KNOWN_REMOVALS = {
     ],
     'no words with rm': ['rm && cp a.log new.txt', 'rm || cp a.log new.txt'],
     'find': [
+        "find . -name '*.log' -delete -quit",
+        'find empty -empty -delete',
+        'find empty -empty -delete -type f',
+        'find empty -type d -empty -delete && cp a.log new.txt',
+        'find src -xtype f -delete',
+        'find -L src -delete',
+        'find src -type f -delete -ls',
+        'find src -links 1 -type f -delete',
+        'find src -fprint new.txt',
+        'find src -fprint new.txt && cp a.log b.log',
+        'find nofile && cp a.log new.txt',
+        'find nofile --help && cp a.log new.txt',
+        'find src -delete -delete',
+        'find src// -delete',
+        'find ./ -maxdepth 1 -empty -delete || cp a.log new.txt',
+        'cd empty/inside && find ./ -empty -delete || cp ../../a.log new.txt',
+        'find nofile -fprint a.log',
+        "find src -name '*.c' -fprintf docs/new.txt '%p' -delete",
+        'find src -fprint new.txt -fprint0 nodir/x',
+        'find src -fls docs',
+        'find src -fprint /dev/stdout',
+        'find . -delete -version',
+        'find -D help . -delete',
+        'find src -name || cp a.log new.txt',
+        'find . -name a.log b.log -delete || cp a.log new.txt',
+        'find -- src -delete',
         "find . -delete -name '*.log'",
         "find src -type f -delete -name '*.c'",
         "find . -name '*.log' -delete -o -name '*.txt' -delete",
@@ -1502,8 +1583,18 @@ KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
         'sed -i.bak 1d a.log a.log.bak',
         'sed -i.log 1d x x.log',
         'sed -i.bak 1d a.log.bak a.log',
-        'sed -i 2q a.log b.log',
-        "sed -i -e 1d -e '/x/Iq' a.log b.log",
+        "sed -i '1e date' a.log",
+        'sed 5q a.log nofile || cp a.log new.txt',
+        "sed 'R src' a.log && cp a.log new.txt",
+        "sed -n '$p' a.log src && cp a.log new.txt",
+        "sed 's/host/date/e' a.log",
+        "sed -i ':a;s/^/x/;ta' a.log",
+        "sed -i 'w a.log' a.log",
+        "sed -i 'r a.log' a.log b.log",
+        "sed -i -e 'w new.txt' a.log --bogus",
+        "sed -e 'w new.txt' -e 's/a' a.log",
+        'sed -f /dev/stdin -i a.log',
+        'LC_ALL=C sed -i 1d a.log',
     ],
     'mv': [
         'mv -i --backup=t link/. src/',
@@ -1573,18 +1664,24 @@ KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
         'rm -d other/empty/inside/ other/empty/',
     ],
     'find': [
-        "find . -name '*.log' -delete -quit",
-        'find empty -empty -delete',
-        'find empty -empty -delete -type f',
         'find src ! -empty -delete',
-        'find src -xtype f -delete',
+        'find . -xtype f -delete',
         'find src src/inc -maxdepth 1 -delete',
-        'find -L src -delete',
+        'find -L . -delete',
         'find . -writable -delete',
         "find . -name '*.log' -delete -true -false -o -type f",
-        'find src -type f -delete -ls',
         'find src -type f -delete -size +1k && cp a.log new.txt',
         "find . -name '*.log' -delete > found.log",
+        "find . -name '*.log' -delete -fprint found.log",
+        'find . -type d -delete -quit',
+        'find . -delete -xtype d -quit',
+        'find link -follow -xtype l -delete',
+        'find a.log nofile -delete -quit && cp b.log new.txt',
+        'find src -fprint a.log -newer a.log -delete',
+        "find src -delete -printf '%s' || cp a.log new.txt",
+        "find . -name b.log -links 2 -delete",
+        'find src -fprint new.txt -bogus',
+        'find src -exec rm {} +',
     ],
     'redir': [
         'echo hi >> b.log > b.log',
@@ -1734,6 +1831,11 @@ def prepare(turn):  # everything random happens here, in order, so that a seed g
     D = f'{TOP}/{turn}'
     tree(D)
     edits = [R.random() < 0.6 for _ in range(2)]
+    if k == 'sed':
+        os.makedirs(D + '/src', exist_ok=True)
+        for p, text in (('list.sed', 's/host/HOST/\n/foo/{\n  s/=/==/\n  # w nothing\n}\n'), ('src/w.sed', '#n\n/port/w ports.txt\np\n'), ('q.sed', '$!N\n4q'), ('ends', 'no line break')):
+            with open(f'{D}/{p}', 'w') as f:
+                f.write(text)
     if k == 'tar':
         held = LOCKED[:]
         tree(D + '-packed')
@@ -1849,7 +1951,7 @@ def one(job):
 
     names = [norm(l.split('\t')[1]) for l in out.splitlines() if l.split('\t')[0] in ('del', 'over', 'chg')]
     twice = {x for x in names if names.count(x) > 1}
-    dele, made, chg, refuse, came = set(), set(), set(), not out and k == 'nothing', {}
+    dele, made, chg, refuse, came, kept = set(), set(), set(), not out and k == 'nothing', {}, {}
     for l in out.splitlines():
         z = l.split('\t')
         if z[0] == 'del':
@@ -1858,6 +1960,10 @@ def one(job):
             made.add(norm(z[1]))
         elif z[0] in ('over', 'chg'):
             chg.add(norm(z[1]))
+        elif z[0] == 'back' and k == 'sed':  # the file itself stays, with a new text
+            s_, t_ = norm(z[1]), norm(z[2])
+            (chg if t_ in a else made).add(t_)
+            kept[t_] = s_
         elif z[0] in ('move', 'back'):  # came: what is under this name afterwards was there under that one before
             s_, t_ = norm(z[1]), norm(z[2])
             for x in [x for x in a if x == s_ or x.startswith(s_ + '/')]:
@@ -1904,6 +2010,9 @@ def one(job):
         if ('after' in made) != ('after' in fresh) and 'only if the part before || fails' not in out:
             return k, 'wrong', a != b, c, f'the part at the end {"ran" if "after" in fresh else "did not run"}, the preview says otherwise: {out.strip()!r} {errors!r}'
         made.discard('after'), fresh.discard('after')
+    for x, y in kept.items():
+        if e.get(x, '')[:3] != a[y][:3]:
+            return k, 'wrong', a != b, c, f'{x} should be what {y} was'
     if k in ('mv', 'cp', 'install', 'ln', 'redir', 'two', 'chain', 'in front') or came:
         for x, y in came.items():  # a file that moves stays as it was, and something new may take its old name
             if x not in chg and (x not in e or e[x] != a[y]):

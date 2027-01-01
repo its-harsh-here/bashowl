@@ -17,6 +17,12 @@ New:
   Backups get a line of their own: "keeps the old b.log as b.log~". Options may be shortened, as in `--rec`.
 - `rm -r` warns when a disk is attached inside the folder, because what is on it goes too.
 - `cp` and `install` warn when a program loses its setuid bit.
+- `sed` with all its options, among them `-f`, `-z`, `-l`, `--posix` and `--follow-symlinks`. The preview names the files that `w` in a script
+  writes, also without `-i`. It follows `r`, and it says where `q` ends sed, so that the files after it stay as they are.
+- `sed -i.bak` says "keeps the old a.log as a.log.bak", and `sed -i'old/*'` works too. `sed -n -i s/a/b/` says that it empties the file.
+- `find -fprint`, `-fprint0`, `-fprintf` and `-fls` show the file they create or overwrite, which used to be "no preview".
+- `find -delete` together with `-quit`, `-links`, `-xtype`, `-ls`, `-L` or `-empty`, also where folders become empty on the way.
+- A mistake in the words of `find` or in a `sed` script is shown with its reason, as in "sed stops with an error: unterminated 's' command".
 - `rm d/*` in a folder with 100,000 files took over 5 seconds and showed nothing. Now it takes about 0.2: it looks at the first names and
   says "at least". `mv`, `cp`, `install`, `ln`, `rmdir`, `unlink` and `shred` say "no preview" when there are more than 1,500 names.
 
@@ -29,7 +35,7 @@ Silence now means that nothing changes:
 - `git` shows a line for every command that isn't previewed, such as `git push` and `git stash`.
 - `./mv a b` was previewed like `mv`, but it can be any program. It now says that it runs ./mv.
 - Two pasted lines, `cp a b` and then `mv c d`, were read as one long `cp`. Several lines at once now get "no preview".
-- `sed 's/a/b/w file'` writes a file also without `-i`, and showed nothing. It now gets "no preview".
+- `sed 's/a/b/w file'` writes a file also without `-i`, and showed nothing. It now names that file.
 - `nohup` says that the output goes to nohup.out, unless it is sent elsewhere.
 - With `shopt -s nocasematch`, options such as `-a` and `-A` could be mixed up.
 
@@ -59,6 +65,8 @@ Wrong previews that are fixed:
 - `rm -d build/* build` deletes `build` too, once it is empty. The preview said rm would refuse.
 - `rm -I` asks only with more than three names or with `-r`, and the last of `-f`, `-i` and `-I` decides. The preview always said it asks.
 - `chmod 600 src src/main.c` closes the folder first and then can't reach the file. The preview showed both as changed.
+- `sed -i 1d || ...` without a file is an error, and `sed -i.bak -i` keeps no backup. Both previews said otherwise.
+- `find . -delete -version` deletes nothing. The preview showed everything as deleted.
 - `sed -i` stops at the first folder it meets, as in `sed -i s/a/b/ *`. The preview showed the files after it as changed.
 - `dd` from a file you may not read stops before it writes anything. The preview showed the other file as created or replaced.
 - `mv notes.txt link.txt`, where `link.txt` is a link to `notes.txt`, replaces the link. The preview said they are the same file.
@@ -111,10 +119,11 @@ New "no preview" answers, where the answer isn't clear:
 - `rm -r` with a folder you may not look inside. The preview showed it as deleted, but rm mostly fails there.
 - `0<&-` and the like. The preview took them for file names.
 - `sed -i` with the same file twice, or with a file that is also the backup of another.
-- `sed -i` with several files and a script with `q`, which ends sed for the files after it.
 - `>` onto a file that the command itself works on, as in `mv b.log new > b.log`.
 - `pkill -u root name` and other options with a word after them, and `killall` with two names. They showed nothing.
-- `find -delete` with `-quit`, `-links`, `-L`, folders inside each other, or some mixes with `-empty`, `-xtype` or `-writable`.
+- `find -delete` with folders inside each other, with `-L` where there are links, or with some mixes of `-empty`, `-links`, `-xtype` or `-writable`.
+- `sed` scripts that run other programs, with `e`.
+- `LC_ALL=C sed -i ...`: bashowl doesn't know how sed then reads the letters.
 - `mv` or `cp -r` with two different folders of the same name, or `cp -r` with a name inside a folder that an earlier one changes.
 - What comes after `&&` or `||` when `mv -n` or `cp -n` leaves a file alone: some versions, such as mv on Ubuntu 24.04, call that an error.
 - `rm -r link/ a.log`: a link with a slash at the end, next to other names. Also `rm -df link/` and `rm -df folder/.`, which end differently in different versions of rm, and
