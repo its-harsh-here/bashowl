@@ -3,7 +3,7 @@
 name: check
 on:
   push:
-    branches: [main]
+    branches: [main, try-debian-package]
   pull_request:
 permissions:
   contents: read
