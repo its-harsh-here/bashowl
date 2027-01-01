@@ -95,6 +95,8 @@ GIT = (
     shutil.which('git')
     and not subprocess.run(INSIDE + ['sh', '-c', 'command -v git'], capture_output=True).returncode
 )
+# Which of these are there? A small image may lack them
+THERE = subprocess.run(INSIDE + ['sh', '-c', 'for x in gzip gunzip uncompress bzip2 bunzip2 xz unxz lzma unlzma zstd unzstd zstdmt zip unzip; do command -v $x >/dev/null && echo $x; done'], capture_output=True, text=True).stdout.split()
 VERSION = subprocess.run(INSIDE + ['cp', '--version'], capture_output=True, text=True).stdout.split('\n')[0].split(' ')[-1]
 if OURS and not GIT:
     sys.exit('This needs git, on this computer and in the image.')
@@ -251,6 +253,28 @@ print(json.dumps([(s.st_atime_ns, s.st_mtime_ns) for s in map(os.lstat, names)])
 
 
 # The engine uses these names too, so they check that $p means the user's p.
+# Runs a command on a terminal of its own, where the answer to every question is y. After 5 seconds it stops: zip throws away answers that
+# come before it asks for a password, and waits. The tool "script" can do the same, but waits 2 seconds after each command.
+SCREEN = '''
+import os, pty, select, sys, time
+pid, fd = pty.fork()
+if not pid:
+    os.execvp('bash', ['bash', '-c', sys.argv[1]])
+os.write(fd, b'y\\n' * 99)
+end = time.monotonic() + 5
+while time.monotonic() < end:
+    if select.select([fd], [], [], 0.1)[0]:
+        try:
+            got = os.read(fd, 9999)
+        except OSError:
+            break
+        if not got:
+            break
+        os.write(1, got)
+else:
+    os.kill(pid, 9)
+os.waitpid(pid, 0)
+'''
 V = dict(
     move='mv a.log',
     p='a.log',
@@ -368,9 +392,9 @@ FREE = ' # clean.requireForce=false'  # one() then sets this in the scratch repo
 
 def cmd():
     k, c = one_cmd()
-    if k in EXACT and OURS and R.random() < 0.2 and not c.startswith('TMPDIR'):  # root may do more, and sees more
+    if k in (*EXACT, *PACKERS) and OURS and R.random() < (0.2 if k in EXACT else 0.1) and not c.startswith('TMPDIR'):  # root may do more, and sees more
         c = 'sudo ' + c
-    if k in ('mv', 'cp', 'install', 'ln', 'sed', 'tar', 'dd', 'rm', 'rmdir', 'unlink', 'shred', 'find', *EXACT) and R.random() < 0.25:  # does it end with an error?
+    if k in ('mv', 'cp', 'install', 'ln', 'sed', 'tar', 'dd', 'rm', 'rmdir', 'unlink', 'shred', 'find', *EXACT, *PACKERS) and R.random() < 0.25:  # does it end with an error?
         c += R.choice([' && ', ' || ']) + 'echo hi > after'
     return k, c
 
@@ -421,6 +445,136 @@ def tar_cmd():
     return 'tar ' + mix(opts, words)
 
 
+# The compression tools, with the endings each of them knows. The last two words say how the tests make such a file.
+PACKED = {
+    '.gz': 'gzip -c', '.tgz': 'gzip -c', '.Z': 'gzip -c', '-gz': 'gzip -c', '.bz2': 'bzip2 -c', '.tbz': 'bzip2 -c', '.tbz2': 'bzip2 -c', '.bz': 'bzip2 -c',
+    '.xz': 'xz -c', '.txz': 'xz -c', '.lzma': 'xz -F lzma -c', '.tlz': 'xz -F lzma -c', '.zst': 'zstd -qc', '.tzst': 'zstd -qc',
+}
+PACKERS = {
+    **dict.fromkeys(('gzip', 'gunzip', 'uncompress'), ['.gz'] * 6 + ['.tgz', '.Z', '-gz', '.zst']),
+    **dict.fromkeys(('bzip2', 'bunzip2'), ['.bz2'] * 6 + ['.tbz', '.tbz2', '.bz', '.gz']),
+    **dict.fromkeys(('xz', 'unxz', 'lzma', 'unlzma'), ['.xz'] * 4 + ['.txz', '.lzma', '.lzma', '.tlz', '.gz']),
+    **dict.fromkeys(('zstd', 'unzstd', 'zstdmt'), ['.zst'] * 6 + ['.tzst', '.gz', '.xz', '.tgz']),
+    'zip': [],
+    'unzip': [],
+}
+
+
+def pack_cmd(k):
+    ends = PACKERS[k]
+    un = k in ('gunzip', 'uncompress', 'bunzip2', 'unxz', 'unlzma', 'unzstd')
+    opts = []
+    if not un and R.random() < 0.4:
+        un = True
+        opts = [R.choice(['-d', '-d', '--decompress'])]
+    name = lambda: R.choice(F[:10] + S + ['link.txt', 'link', 'lost', 'hard.log', 'nofile'])
+    packed = lambda: q(R.choice([lambda p: p, spell])(name()) + R.choice(ends))
+    wild = lambda: R.choice(['*', 'src/*', 'docs/*', 'build/*', '**/*', '[ab]*', '{a,b}.log']) + R.choice(ends)
+    often = ['-f', '-f', '-k', '-v', '-c', '-q', '-t', '--force', '--keep', '--stdout']
+    if k in ('gzip', 'gunzip', 'uncompress'):
+        often += ['-r', '-r', '-n', '-l', '-1', '-9']
+        rare = ['-N', '--name', '-S .gz', '-S .x', '--suffix=.zst', '-a', '--recursive', '--best', '--rsyncable', '-h', '-V', '-b 9', '--synchronous', '-L', '--list', '-Z', '--nope', '-S', '--uncompress', '--no-name']
+    elif k in ('bzip2', 'bunzip2'):
+        rare = ['-z', '-s', '-9', '--best', '--small', '--compress', '--test', '--help', '-V', '--nope', '-x', '--', '-', '--repetitive-best', '--exponential', '-L', '-kf']
+    elif k in ('xz', 'unxz', 'lzma', 'unlzma'):
+        rare = ['-z', '-S .x', '--suffix=.gz', '-F xz', '--format=lzma', '--format=auto', '-F lzip', '-F raw', '-C crc32', '--check=none', '-T2', '-T 0', '--threads=x', '-e', '-0', '-Q', '-l', '--no-sync', '--single-stream', '--no-sparse', '--memlimit=1KiB']
+        rare += ['-M 100%', '--lzma2=dict=1MiB', '--lzma2=zzz', '--x86', '--delta=dist=2 --lzma2', '--block-size=1MiB', '--files', '--files=x', '--ignore-check', '-H', '--version', '--info-memory', '--nope', '--robot', '-S', '--no-warn', '--to-stdout', '--flush-timeout=9']
+    else:
+        often += ['--rm', '--rm', '-r']
+        rare = ['-z', '-o new', '-o new', '-o a.log', '-o docs', '-o nodir/x', '-o lost', '-onew', '--output-dir-flat docs', '--output-dir-flat=src', '--output-dir-flat nodir', '-19', '-3', '--ultra', '--long', '--long=27', '--fast=3', '--fast=0', '-T2', '-T0', '--threads=2', '-M64']
+        rare += ['--format=gzip', '--format=xz', '--format=zstd', '--format=lz4', '--format=zip', '-C', '--no-check', '--sparse', '-D a.log', '-D nofile', '--adapt', '--exclude-compressed', '-l', '-H', '-V', '--memory=64MB', '--memlimit 64MB', '--zstd=strategy=3', '--zstd=x', '--nope', '-x', '-o', '-b1 -i0']
+        rare += ['--patch-from=a.log', '--single-thread', '--no-progress', '--max', '--rsyncable', '--size-hint=9', '-B1000', '-p', '--list', '--pass-through', '--no-dictID', '--train']
+    opts += options(often, rare * 4 if R.random() < 0.4 else ())
+    n = R.choice([1, 1, 1, 2, 2, 3])
+    if un:
+        words = [R.choice([packed] * 9 + [wild, wild, any_, name])() for _ in range(n)]
+        words = [w if w[0] in "'*{" else q(w.strip("'")) for w in words]
+    else:
+        words = names([1, 1, 2, 3]) if R.random() < 0.6 else [R.choice([packed, wild, any_, any_, any_])() for _ in range(n)]
+    if R.random() < 0.1:
+        words += R.choice([words[:1], ['nofile'], ['src'], ['-'], []])
+    c = f'{k} {mix(opts, words)}'
+    x = R.random()
+    if x < 0.05:
+        return 'yes | ' + c
+    if x < 0.1:
+        return c + R.choice([' > new', ' > a.log', ' > ' + packed(), ' < notes.txt'])
+    if x < 0.14:
+        return f'cat {R.choice(["notes.txt", "a.log", packed()])} | {k} {mix(opts, R.choice([[], [], ["-"]]))}' + R.choice(['', ' > new'])
+    return c
+
+
+def zip_cmd(k):
+    member = lambda: R.choice(['src', 'src/', 'src/*', "'src/*'", 'docs/notes.txt', 'src/main.c', 'src/inc/a.h', 'notes.txt', 'a.log', "'*.c'", "'*.log'", 'nofile', "'[ab].log'", 'link.txt', 'link', 'b.log', '-odd', "'my file.txt'", 'src/inc/', '"*"', 'über.txt'])
+    if k == 'unzip':
+        f = R.choice(['t.zip'] * 4 + ['t', 'all.zip', 'all.zip', 'all', 'more.zip', 'more.zip', './t.zip', 'cut.zip', 'pass.zip', 'no.zip', 'nofile', 'src', 'a.log', '*.zip', 'none.zip'])
+        often = ['-o', '-o', '-o', '-n', '-u', '-f', '-q', '-j', '-qq', '-C', '-uo', '-fo', '-D']
+        rare = ['-l', '-t', '-p', '-c', '-v', '-z', '-Z', '-Z1', '-a', '-aa', '-b', '-K', '-X', '-V', '-M', '-T', '-B', '-L', '-LL', '-U', '-UU', '-:', '-^', '-h', '-hh', '-P x', '-P y', '-Y', '-x', '-o-', '--help', '-O CP437', '-DD', '-fn', '-tu']
+        opts = options(often, rare * 9 if R.random() < 0.3 else ())
+        to = ['-d new', '-d docs', '-d src/', '-dsrc', '-d empty', '-d link', '-d other', '-d nodir/x', '-d a.log', '-d lost', '-d .', '-d ./new/']
+        if R.random() < 0.1:
+            opts.append(R.choice(to))
+        words = [member() for _ in range(R.choice([0, 0, 0, 0, 1, 1, 2]))]
+        words += ['-x ' + ' '.join(member() for _ in range(R.choice([1, 1, 2])))] * (R.random() < 0.2)
+        words += [R.choice(to)] * (R.random() < 0.35)
+        words += [R.choice(['-o', '-j', '-q'])] * (R.random() < 0.03)
+        return ' '.join([R.choice(['yes | '] + [''] * 15) + 'unzip', *opts, f, *words])
+    f = R.choice(['new', 'new.zip', 'new.zip', 'new', 't.zip', 't.zip', 't', 'all.zip', 'more', 'src/new.zip', 'nodir/x', 'cut.zip', 'no.zip', 'a.log', 'src', 'way.zip', 'twin.zip', 'lost.zip', '-', './new.x', 'docs/../t.zip'])
+    often = ['-r', '-r', '-r', '-r', '-m', '-m', '-q', '-v', '-j', '-y', '-9', '-0', '-D', '-u', '-f', '-g', '-T', '-rm', '-qr', '--recurse-paths', '--move']
+    rare = ['-d', '-d', '-d', '-R', '-R', '-X', '-X-', '-FS', '-U', '-e', '-P x', '-A', '-J', '-o', '-z', '-c', '-@', '-l', '-ll', '-k', '-i "*.c"', '-i*.c', '-x "*.c" @', '--exclude "src/*" @', '-x "*.h" -q', '-t 2001-01-01', '-tt 2030-01-01', '-t zzz', '-Z store', '-Z zzz', '-n .c:.h', '-s 0', '-s 1m', '-sf', '-sc', '-sd']
+    rare += ['-nw', '-ws', '-RE', '-MM', '-DF', '-F', '-FF', '-FI', '-b docs', '-b nodir', '-lf log', '-TT true', '-O new2', '-O new2.zip', '--out a.log', '-O t.zip', '-O nodir/x', '-h', '-L', '-h2', '-db', '-dc', '-dg', '-ds 1m', '-UN=warn', '-fz-', '-fz', '-mm', '-Y', '--nope', '--re', '--', '-la', '--compress-1', '-dbdc', '-rdb-', '-D-']
+    opts = options(often, rare * 9 if R.random() < 0.45 else ())
+    if f != '-' and R.random() < 0.15:
+        words = [member() for _ in range(R.choice([1, 1, 2]))]
+        opts += ['-d'] * (R.random() < 0.6)
+    else:
+        words = names([1, 1, 2, 3]) if R.random() < 0.95 else []
+    l = mix(opts, [f, *words])
+    return f'{R.choice(["cat a.log | "] + [""] * 20)}zip {l}{" > new.out" if f == "-" else ""}'
+
+
+# The archives for these, from another tree with the same names, and then a few that are not what they seem
+ZIPS = '''cd -- "$1-packed" || exit
+zip -qr t.zip src docs notes.txt a.log; zip -qry all.zip . -x closed '*.zip'; zip -q more.zip src/main.c a.log b.log new.txt 'my file.txt' -- -odd; zip -qP x pass.zip a.log b.log
+head -c 300 t.zip > cut.zip; echo no > no.zip; cp t.zip twin.zip; mv -- *.zip "$1"; cd -- "$1"; ln twin.zip twin2.zip; ln -s t.zip way.zip; ln -s gone lost.zip; echo 1 > shut.txt; chmod 0 shut.txt; true'''
+
+
+def packed_files(c):
+    """The lines that make the packed files a command talks about: most whole, some damaged, and some that are in the way."""
+    ends, l = sorted(PACKED, key=len, reverse=True), []
+    k = next((x for x in PACKERS if re.search(rf'(^|[ |]){x}( |$)', c)), 'gzip')
+    try:
+        words = [w for w in shlex.split(c) if re.fullmatch(r'[\w./ \[\]+-]+', w)]
+    except ValueError:
+        words = []
+    words = [w for w in words if not w.endswith(('/', '.'))]
+    todo = [w for w in words if w.endswith(tuple(ends)) and R.random() < 0.9] + [w + PACKERS[k][0] for w in words if R.random() < 0.15]
+    todo += [R.choice(F[:8] + S) + R.choice(PACKERS[k]) for _ in range(R.choice([0, 1, 2, 3]))]
+    todo += [os.path.splitext(w)[0] for w in todo if R.random() < 0.15 and k not in ('gzip',)]
+    for w in dict.fromkeys(todo):
+        w = w if w[0] not in '-~' else './' + w
+        end = next((e for e in ends if w.endswith(e)), '')
+        make = f'echo {R.randrange(10**6)}{"x" * R.choice([0, 0, 9, 99])} | {PACKED.get(end, "cat")} > "$w"'
+        kind = R.choice(['ok'] * 26 + ['cut', 'cut', 'no', 'no', 'other', 'more', 'empty', 'link', 'link', 'hard', 'hard', 'folder', 'suid', 'sticky', 'closed', 'lost', 'readonly'])
+        l.append(f'w={shlex.quote(w)}; mkdir -p "${{w%/*}}" 2>/dev/null; if [ -d "${{w%/*}}" ] || [ "${{w%/*}}" = "$w" ]; then [ -d "$w" ] || {{ rm -f "$w"; ' + {
+            'ok': make,
+            'cut': make + '; head -c 15 "$w" > cut; cat cut > "$w"; rm cut',
+            'no': 'echo nothing > "$w"',
+            'other': f'echo 1 | {R.choice(["gzip -c", "xz -c", "bzip2 -c"])} > "$w"',
+            'more': make + f'; echo more | {R.choice(["cat", PACKED.get(end, "cat")])} >> "$w"',
+            'empty': ': > "$w"',
+            'link': make + '; mv "$w" packed; ln -s "$PWD/packed" "$w"',
+            'hard': make + '; ln "$w" second',
+            'folder': 'mkdir "$w"',
+            'suid': make + '; chmod 4755 "$w"',
+            'sticky': make + '; chmod 1644 "$w"',
+            'closed': make + '; chmod 0 "$w"',
+            'readonly': make + '; chmod 444 "$w"',
+            'lost': 'ln -s gone "$w"',
+        }[kind] + '; }; fi 2>/dev/null; rm -f cut')
+    return '\n'.join(l)
+
+
 # These say exactly what changes: a file that already has the mode or the owner isn't named. They are also tried with sudo and as root.
 MODES = ['600', '600', '644', 'a-x', '755', 'a+x', 'g-w', '777', '-x', 'go=', '700', '0644', 'u=rwX,go=', 'u-x', 'a-r', '+w', 'g=u', '000', 'u+s']
 MODES += ['-w', '+x', '=755', 'u=g', 'o=u-w', 'g+s', '1777', '2755', '00755', 'a=,u+rw', '-r', '+X', 'u+x,g=u,o-rwx', '+t', 'ug=rw', 'u+rwx', '8', 'u+z', 'a-st']
@@ -436,6 +590,7 @@ def one_cmd():
         + ['chmod', 'chmod', 'chown', 'chown', 'chgrp', 'touch', 'touch', 'mkdir', 'mkdir', 'mktemp', 'mkfifo', 'mknod', 'truncate', 'truncate', 'tar', 'redir', 'redir', 'chain', 'two', 'two', 'dd', 'tee']
         + ['silence'] * 3
         + (['git'] * 2 if GIT else [])
+        + ([x for x in PACKERS if x in THERE for _ in range(2 if x in ('gzip', 'gunzip') else 1)] if A.removals else [])
         + (['rm'] * 5 + ['rmdir', 'rmdir', 'unlink', 'shred', 'shred'] + ['find'] * 3 + (['clean'] if GIT else []) if A.removals else [])
     )
     k = R.choice([x for x in kinds if x in A.only.split(',')] if A.only else kinds)
@@ -462,6 +617,8 @@ def one_cmd():
         c = f'{tool} {c}'.replace(' -- ', ' ')
         c = R.choice([c] * 5 + [f'cat {f()} | {c}', f'nice {c}', f'timeout 5 {c}', f'echo {f()} | xargs {c}', f'bash -c {shlex.quote(c)}', f'echo $({c})', f'cat <({c})', f'x=$({c})', f'{c} | cat', f'{c} | uniq'])
         return k, c + R.choice([''] * 3 + [' > new.txt', ' >> a.log', ' || echo hi > after'])
+    if k in PACKERS:
+        return k, zip_cmd(k) if k in ('zip', 'unzip') else pack_cmd(k)
     if k in ('mv', 'cp', 'install', 'ln'):
         keep = ['-b', '-b', '--backup', '--backup=numbered', '--backup=simple', '--backup=t', '-S .x', '--suffix=.x', '--backup=existing']
         into = ['-t docs', '--target-directory=src', '-t other', '-tbuild', '-t link', '-t nodir', '-T', '-T', '--no-target-directory']
@@ -683,6 +840,16 @@ def one_cmd():
     often = ['-r', '-r', '-R', '-f', '-f', '-d', '-v', '-i', '-I', '--recursive', '--force', '--dir', '--interactive=never', '--interactive=once']
     return k, 'rm ' + mix(options(often, ['--one-file-system', '--verbose', '--preserve-root', '--preserve-root=all', '--interactive', '--interactive=no', '--interactive=yes', '-x', '--rec', '--no-p']), names([1, 1, 1, 2, 3]))
 
+
+# The packed files for the lines below, next to those of the full tree
+PACKED_KNOWN = '''
+for x in '.gz gzip' '.bz2 bzip2' '.xz xz' '.lzma xz -F lzma' '.zst zstd'; do
+    e=${x%% *} t=${x#* }
+    echo packed | $t -c > new$e; echo other | $t -c > a.log$e; echo tar | $t -c > src/b.log$e; head -c 15 new$e > cut$e; echo nothing > no$e; ln -s new$e way$e
+    echo 1 | $t -c > two$e; ln two$e second$e; mkdir full$e
+done
+echo 1 > full; mkdir box box2.gz; cp new.gz box.gz; cp new.gz src/..gz; ln -s gone dead.gz; cp new.gz dead.gz.gz; cp new.gz twice.tgz.gz; echo packed | gzip > tail.gz; echo more >> tail.gz; chmod 0 two.zst; echo 1 > two; zstd -qc full > link.zst; zstd -qc full > src/.tzst
+'''
 
 # Mistakes we made once, and commands close to them. Every run tries these too, in a folder where all the files are there.
 KNOWN = {
@@ -1384,6 +1551,96 @@ KNOWN = {
     ],
 }
 KNOWN_REMOVALS = {
+    'gzip': [
+        'gzip a.log b.log && cp notes.txt new.txt',
+        'gzip a.log a.log || cp b.log new.txt',
+        'gzip -f a.log && cp b.log new.txt',
+        'gzip -r src docs',
+        'gzip link.txt || cp a.log new.txt',
+        'gzip new.gz || cp a.log new.txt',
+        'gzip -n draft.txt > build/a.log.zst',
+        'gzip -c nofile > new.out || cp a.log new.txt',
+        'gunzip -l twice.tgz || cp a.log new.txt',
+        'gzip -dc dead.gz > new.out || cp a.log new.txt',
+        'gzip -dc cut.gz > new.out || cp a.log new.txt',
+        'gzip -t no.gz || cp a.log new.txt',
+        'gzip -l new.gz && cp a.log new.txt',
+        'cat a.log | gzip > new.out && cp a.log new.txt',
+        'gzip -kS .x a.log -- -odd',
+        'gzip -d two.gz || cp a.log new.txt',
+    ],
+    'gunzip': ['gunzip way.gz || cp a.log new.txt', 'gunzip two || cp a.log new.txt', 'gunzip -f way.gz two.gz', 'gunzip full.gz || cp a.log new.txt'],
+    'bzip2': ['bzip2 a.log b.log', 'bzip2 -dk new.bz2 && cp a.log new.txt', 'bzip2 -c a.log || cp b.log new.txt', 'bzip2 -d cut.bz2 || cp a.log new.txt', 'bzip2 -f a.log'],
+    'bunzip2': ['bunzip2 new.bz2 src/b.log.bz2 && cp a.log new.txt'],
+    'xz': ['xz a.log notes.txt || cp b.log new.txt', 'xz -d src/b.log.xz', 'xz -dk new.xz a.log.lzma', 'xz -c a.log || cp b.log new.txt', 'xz -l new.xz && cp a.log new.txt', 'xz -F lzma -k notes.txt', 'xz src || cp a.log new.txt'],
+    'unxz': ['unxz -k new.xz', 'unxz way.xz || cp a.log new.txt'],
+    'zstd': ['zstd a.log', 'zstd --rm b.log', 'zstd -f --rm a.log', 'zstd -d new.zst src/b.log.zst', 'zstd -o new a.log', 'zstd nofile || cp a.log new.txt', 'zstd -q a.log || cp b.log new.txt'],
+    'unzstd': ['unzstd full.zst || cp a.log new.txt', 'unzstd new.zst', 'unzstd cut.zst || cp a.log new.txt', 'unzstd link.zst || cp a.log new.txt'],
+    'unzip': [
+        'unzip -o t.zip',
+        'unzip t',
+        'unzip -n all.zip',
+        'unzip -o all.zip src/inc/ -x nofile && cp a.log new.txt',
+        'unzip more.zip -d new -x nofile || cp a.log new.txt',
+        'unzip -d new more.zip -d other || cp a.log new.txt',
+        'unzip -q no.zip a.log -d new',
+        'unzip -o -d new a.log || cp b.log new.txt',
+        'unzip -d new t.zip nofile || cp a.log new.txt',
+        'unzip -oj t.zip "src/*" -x "*.h"',
+        'unzip -o t.zip a.log -x -j',
+        'unzip -fo t.zip',
+        'unzip -T a.log',
+        'unzip -lT t.zip',
+        'unzip -d src -d docs t.zip || cp a.log new.txt',
+        'unzip -tu t.zip || cp a.log new.txt',
+        'unzip -fp t.zip || cp a.log new.txt',
+        'unzip -T t.zip',
+        'unzip -uo t.zip',
+        'unzip -o t.zip -d a.log || cp b.log new.txt',
+        'unzip -o t.zip -d nodir/x || cp b.log new.txt',
+        'unzip -o more.zip -d link',
+        'unzip -o more.zip -- -odd',
+        'unzip -p t.zip a.log > new.out',
+        'unzip cut.zip || cp a.log new.txt',
+        'unzip t.zip more.zip || cp a.log new.txt',
+    ],
+    'zip': [
+        'zip new a.log b.log && cp a.log new.txt',
+        'zip -r new src nofile && cp a.log new.txt',
+        'zip new nofile || cp a.log new.txt',
+        'zip - nofile > new.out || cp a.log new.txt',
+        'zip -g - a.log > new.out || cp b.log new.txt',
+        'zip -qr - src > new.out && cp a.log new.txt',
+        'zip -Df t.zip',
+        'zip -f t.zip',
+        'zip -u t.zip a.log notes.txt b.log',
+        'zip -d t.zip "src/*"',
+        'zip -d t.zip nofile || cp a.log new.txt',
+        'zip -rm new src docs/notes.txt',
+        'zip -rmD new src',
+        'zip -mD new docs/* docs//',
+        'zip -m new a.log link.txt ./b.log',
+        'zip -m new a.log a.log src/../a.log',
+        'zip -rym new src -x "*.h"',
+        'zip -rm src/new src',
+        'zip t.zip --out new',
+        'zip t.zip -O a.log',
+        'zip way.zip b.log',
+        'zip twin.zip b.log',
+        'zip no.zip a.log || cp a.log new.txt',
+        'zip nodir/x a.log || cp a.log new.txt',
+        'zip -Tr t.zip nofile',
+        'zip new a.log ~+/shut.txt || cp a.log new.txt',
+        'zip new a.log shut.txt || cp a.log new.txt',
+        'zip -s 0 t.zip b.log || cp a.log new.txt',
+        'zip -s 0 t.zip --out new',
+        'zip -s 0 -g new a.log || cp a.log new.txt',
+        'zip -m -O new t.zip',
+        'zip -sc new a.log || cp a.log new.txt',
+        'zip -h -Y && cp a.log new.txt',
+        'zip -df t.zip a.log || cp a.log new.txt',
+        'zip -Y new a.log || cp a.log new.txt',
+    ],
     'tar that deletes': [
         'tar cf new.tar --remove-files src && cp a.log new.txt',
         'tar cf src/new.tar --remove-files src || cp a.log new.txt',
@@ -1589,6 +1846,14 @@ KNOWN_REMOVALS = {
 }
 KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
     'silence': ['echo $(uniq a.log new.txt) >> nodir/x', 'x=$(uniq a.log new.txt) > nodir/x', 'cat <(uniq a.log new.txt) < nofile'],  # the part inside runs first, and then bash can't open the file
+    'zstd': ['zstd -b1 -d new.zst', 'zstd -dr way.zst && cp a.log new.txt', 'zstd -D b.log a.log b.log', 'zstd -c < no.zst || cp a.log new.txt', 'cat no.zst | zstdmt -dq && cp a.log new.txt', 'zstd full notes.txt', 'zstd -f two', 'zstd -df link/.tzst', 'zstd --rm -c a.log', 'zstd --rm -o new a.log b.log', 'zstd -f -o lost a.log'],
+    'gunzip': ['gunzip -k link/..gz', 'gunzip box.gz', 'gunzip -r box2 && cp a.log new.txt', 'gunzip new.gz new', 'gunzip -q tail.gz', 'gunzip -r new.gz . && cp a.log new.txt', 'gunzip -rt a.log && cp a.log new.txt', 'gunzip -t nofile - && cp a.log new.txt'],
+    'bunzip2': ['bunzip2 new.bz2 no.bz2'],
+    'bzip2': ['bzip2 -V a.log', 'bzip2 -Vx && cp a.log new.txt', 'bzip2 -Vx a.log && cp a.log new.txt', 'bzip2 --license && cp a.log new.txt'],
+    'xz': ['xz -dk new.xz new.lzma', 'cat a.log | xz -q - && cp a.log new.txt', 'cat no.xz | xz -d > new.out && cp a.log new.txt'],
+    'gzip': ['gzip -L -i a.log && cp a.log new.txt', 'gzip -r src/main.c src || cp a.log new.txt', 'gzip -d new.gz cut.gz', 'gzip --lzw a.log'],
+    'unzip': ['unzip -P x -P y t.zip', 'unzip -T t.zip nofile', 'unzip -M all.zip -d new', 'unzip -Z1 more.zip nofile && cp a.log new.txt', 'unzip -v no.zip && cp a.log new.txt', 'unzip -l t.zip nofile && cp a.log new.txt', 'unzip pass.zip', 'unzip t.zip a.log -d new b.log', 'unzip t.zip -x a.log -d new -x b.log', 'unzip -f t.zip -d new', 'unzip -L t.zip', 'unzip "*.zip"'],
+    'zip': ['zip -y new link/ src/../link', 'zip -ed t.zip nofile', 'zip -sf -m t.zip a.log', 'zip -Td t.zip "*"', 'zip -T new shut.txt', 'zip -P x -T new a.log', 'zip -f -k t.zip', 'zip -O new -tt 2001-01-01 t.zip', 'zip -s 0 new.x a.log', 'zip -T lost.zip && cp a.log new.txt', 'zip -f -j t.zip', 'zip new -dir/x app.log', 'zip t.zip nofile -T || cp a.log new.txt', 'zip -FS t.zip a.log', 'zip -um t.zip a.log', 'zip -jm new a.log', 'zip -rm - src > new.out', 'zip -TT true -T new a.log', 'zip new -@', 'zip -s 1m new a.log', 'zip lost.zip a.log', 'zip -F t.zip --out new'],
     'install': ['install -C -p a.log b.log', 'install -s a.log new', 'install -s nofile a.log -t docs', 'install -s --strip-program=x a.log new', 'install -d -m g=u src',
                 'install -d -m 600 .', 'install -d -m 600 src src/.', 'install -d -m 600 src link/inc', 'install -d -m 600 new src/../new/deep new/x', 'install -d -m u=r src/../nodir nodir/x',
                 'install -C a.log other/a.log docs', 'install -C notes.txt ./notes.txt build'],
@@ -1770,6 +2035,7 @@ KNOWN_MIXED = {  # coreutils 9.3 and 9.4 let --update=... undo an earlier -i, so
     'cp': ['cp -i --update=older a.log b.log src', 'cp --update=none -n -i a.log b.log || cp a.log new.txt'],
 }
 KNOWN_SHUT = {  # And these in a folder where build is read-only
+    'zip': ['zip -rmD new build/*', 'zip -m new build/a.log b.log'],
     'mv': ['mv build/tmp// docs', 'mv build/tmp// build/tmp .'],
     'sed': ['sed -i s/zzz/y/ build/a.log || cp a.log new.txt'],
     'tar': [
@@ -1818,7 +2084,7 @@ ME = dict(
 
 def examples():  # the ones in the rules. What is outside their folder, or needs sudo, is asked for but not run
     for name, top in TOPS.items():
-        for c, rows in rules.examples(top) if GIT or name != 'git' else []:
+        for c, rows in rules.examples(top) if (GIT or name != 'git') and (not A.only or name in A.only.split(',')) and (name not in PACKERS or name in THERE) else []:
             D = f'{TOP}/example-{len(os.listdir(TOP))}'
             os.makedirs(D)
             run = top['kind'] == '1' and not re.search(r'''sudo|~|\$\w|\.\.|(^|[\s='"<>])/(?!dev/null)''', c) and not any(' /tmp/' in r for r in rows)
@@ -1859,10 +2125,12 @@ def prepare(turn):  # everything random happens here, in order, so that a seed g
         for p, text in (('list.sed', 's/host/HOST/\n/foo/{\n  s/=/==/\n  # w nothing\n}\n'), ('src/w.sed', '#n\n/port/w ports.txt\np\n'), ('q.sed', '$!N\n4q'), ('ends', 'no line break')):
             with open(f'{D}/{p}', 'w') as f:
                 f.write(text)
-    if k == 'tar':
+    if k in ('tar', 'zip', 'unzip'):
         held = LOCKED[:]
         tree(D + '-packed')
         LOCKED[:] = held
+    if k in PACKERS:
+        edits = [ZIPS if k in ('zip', 'unzip') else packed_files(c)]
     locked = [] if k in ('git', 'clean') else LOCKED[:]
     LOCKED.clear()
     if k in EXACT:  # some files with the setuid bit, and some of somebody else, which only root can make
@@ -1881,12 +2149,12 @@ def prepare(turn):  # everything random happens here, in order, so that a seed g
 
 
 def known(lines, wanted, shut='', mode=0o555):
-    for k, c in [(k, c) for k in lines for c in lines[k] if (A.removals or k not in KNOWN_REMOVALS) and (GIT or k != 'git')]:
+    for k, c in [(k, c) for k in lines for c in lines[k] if (A.removals or k not in KNOWN_REMOVALS) and (GIT or k != 'git') and (not A.only or k in A.only.split(','))]:
         D = f'{TOP}/known-{len(os.listdir(TOP))}'
         tree(D, full=True)
-        if k.startswith('tar'):
+        if k.startswith('tar') or k in ('zip', 'unzip'):
             tree(D + '-packed', full=True)
-        yield k, c, D, [] if k in EXACT else [True, True], [(f'{D}/{shut}', mode)] if shut else [], wanted
+        yield k, c, D, [] if k in EXACT else [ZIPS if k in ('zip', 'unzip') else PACKED_KNOWN] if k in PACKERS else [True, True], [(f'{D}/{shut}', mode)] if shut else [], wanted
 
 
 def one(job):
@@ -1930,14 +2198,17 @@ def one(job):
             shutil.move(f'{D}-packed/{x}', f'{D}/{x}')
         open(D + '/list', 'w').write('src/main.c\nnotes.txt\n\ndocs/\n')
         open(D + '/skip', 'w').write('*.h\nutil.c\n')
+    if k in PACKERS and not example:
+        sh(D, edits[0].replace('"$1', f'"{D}') if k in ('zip', 'unzip') else edits[0])
     for p, m in locked:
-        os.chmod(p, m)
+        if os.path.exists(p):
+            os.chmod(p, m)
     root = k in EXACT and ('root', '', '') in edits
     for p, who, m in edits if k in EXACT else []:
         if who:
             subprocess.run([*INSIDE, 'sudo', 'sh', '-c', 'chown "$1" "$2"; [ ! "$3" ] || chmod "$3" "$2"', 'x', who, p, m], check=True)
     env = dict(HOME='/home/you') if example else dict(TMPDIR='./docs') if k == 'mktemp' else {}
-    deep = k in EXACT and OURS and not example and (root or edits or 'sudo ' in c)
+    deep = OURS and not example and (k in EXACT and (root or edits) or k in (*EXACT, *PACKERS) and 'sudo ' in c)
 
     def look():
         o = (root_snap if deep else snap)(D)
@@ -2005,12 +2276,15 @@ def one(job):
     was = dict(zip(a, times('1'))) if k == 'touch' else {}
     when = {x: os.lstat(f'{D}/{x}').st_ctime_ns for x in first}
     top = os.stat(D).st_mode
-    if 'does not write an archive to the screen' in out:  # here its output is no screen, so give it one
-        ran = sh(D, f'SHELL=/bin/bash script -qec {shlex.quote(c)} /dev/null', answer='y\n' * 99)
+    if 'does not write an archive to the screen' in out or k in PACKERS:  # here its output is no screen, so give it one
+        ran = sh(D, f'python3 -c {shlex.quote(SCREEN)} {shlex.quote(c)}')
     else:
         ran = sh(D, bare + c, answer='y\n' * 99, root=root, env=env)
     asked = re.search('(rm: (remove|descend into)|(mv|cp|ln): (overwrite|replace|unwritable)) ', errors := ran.stderr) or k.startswith('tar') and re.search("^(add|extract) .*\\?", ran.stdout + ran.stderr, re.M)
-    if k.startswith('tar'):
+    if k in PACKERS:
+        asked = re.search(r'do you wish to overwrite|overwrite \(y/n\)|Proceed\? |^replace .*\[y\]es|Enter password', ran.stdout, re.M)
+        errors += re.sub('^(y\r?\n)+', '', ran.stdout)[-600:]
+    if k.startswith('tar') or k in PACKERS:
         same = top == os.stat(D).st_mode
         os.chmod(D, 0o755)
         written = {x for x in when if os.path.lexists(f'{D}/{x}') and os.lstat(f'{D}/{x}').st_ctime_ns != when[x]}
@@ -2027,8 +2301,10 @@ def one(job):
         made = made - {x} | {y for y in fresh if re.fullmatch(like, y)}
     if twice:
         return k, 'wrong', a != b, c, f'counted twice: {sorted(twice)}'
-    if bool(asked) != ('it will ask' in out):
-        return k, 'wrong', a != b, c, f'it {"asks" if asked else "does not ask"}, the preview says otherwise'
+    if k == 'zip' and re.search('password verification failed|password: \\s*$', ran.stdout) and 'it will ask' in out:  # it throws away what was typed too early, by chance
+        return k, 'asked', a != look(), c, ''
+    if bool(asked) != ('it will ask' in out or 'asks first' in out):
+        return k, 'wrong', a != b, c, f'it {"asks" if asked else "does not ask"}, the preview says otherwise: {out.strip()!r}'
     if c.endswith(' > after'):  # written only if the command ended the way the preview expects
         if ('after' in made) != ('after' in fresh) and 'only if the part before || fails' not in out:
             return k, 'wrong', a != b, c, f'the part at the end {"ran" if "after" in fresh else "did not run"}, the preview says otherwise: {out.strip()!r} {errors!r}'
@@ -2074,6 +2350,8 @@ def one(job):
         good = not dele and made == fresh and diff <= chg
     elif k in ('redir', 'dd', 'tee'):
         good = dele == gone and made == fresh and diff <= chg and all(x in a for x in chg)
+    elif k in PACKERS:  # the new file may be the same as the old one, but then it was still written
+        good = dele == gone and made == fresh and diff <= chg and chg <= diff | written
     elif k.startswith('tar'):  # what it unpacks may be the same as what was there, but then it was still written
         good = dele == gone and made == fresh and diff <= chg and chg <= diff | written
         folders = sum(a[x][0] == e[x][0] == 'd' and a[x][2] != e[x][2] for x in a if x in e) + (not same)

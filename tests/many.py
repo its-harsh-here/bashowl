@@ -25,6 +25,12 @@ CASES = [
     ('mv d/* e', [MANY + 'one by one']),
     ('cp d/* e', [MANY + 'one by one']),
     ('ln -s d/* e', [MANY + 'one by one']),
+    ('gzip d/*', [MANY + 'one by one']),
+    ('zstd d/*', [MANY + 'one by one']),
+    ('gzip -r d', ['deletes at least ', 'creates at least ']),
+    ('zip new d/*', [MANY + 'one by one']),
+    ('zip -r new d', ['']),  # creates new.zip, or on a slow computer no preview
+    ('unzip d.zip', ['overwrites at least 999 files: ']),
     ('mv d e', ['moves d to e/d']),
     ('mv d/f1 e', ['moves d/f1 to e/f1']),
     ('cp -r d e', ['creates at least 4999 files and 1 folder: ']),
@@ -36,6 +42,7 @@ with tempfile.TemporaryDirectory(prefix='bashowl-many-') as top:
     open(top + '/a', 'w').close()
     for i in range(100_000):
         os.close(os.open(f'{top}/d/f{i}', os.O_CREAT | os.O_WRONLY))
+    subprocess.run(['zip', '-qr', 'd.zip', 'd'], cwd=top, check=True)
     env = dict(PATH=os.environ['PATH'], LANG='C.UTF-8', HOME=top + '/home')
     wrong, slowest = 0, (0, '')
     for c, rows in CASES:

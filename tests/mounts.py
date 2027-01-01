@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What do rm, find -delete, rmdir, mv and sed -i do to a folder where a disk is attached, or to a file that is? Each preview is compared with a real run, in a container with two small disks in memory and two attached files.
+"""What do rm, find -delete, rmdir, mv, sed -i, gzip and zip do to a folder where a disk is attached, or to a file that is? Each preview is compared with a real run, in a container with two small disks in memory and two attached files.
 
     python3 tests/mounts.py                  Debian 13
     python3 tests/mounts.py 12 testing       other systems; the names are in tests/images.py
@@ -62,6 +62,12 @@ CASES = {  # command: a row the preview must have
     'cp -l box/f box/in/disk': 'box/f is on another disk, so it cannot get a second name there',
     'ln box/f box/in/disk': 'box/f is on another disk, so it cannot get a second name there',
     'mv box/f box/in/disk': '',
+    'gzip pin/file': 'no preview: pin/file is attached from somewhere else, so gzip cannot delete, move or replace it',
+    'zstd --rm pin/free pin/file': 'no preview: pin/file is attached from somewhere else',
+    'zip -m box/new pin/file': 'no preview: pin/file is attached from somewhere else, so zip cannot',
+    'xz -k pin/file': 'creates 1 file: pin/file.xz',
+    'gzip -r box': 'creates 9 files',
+    'zip -qrm pin/new box/a box/in/disk/d': 'deletes 2 files',
 }
 RUN = '''cd /work || exit; echo f > box/f; for f in a b c d e g h; do echo $f > box/$f; done; echo d > box/in/disk/d; mkdir box/free; for f in free mine; do echo foo > pin/$f; done; mkdir t; echo new > t/file; tar cf file.tar -C t file
 enable -f /opt/bashowl/bashowl.so bashowl && bashowl on /opt/bashowl/engine.bash

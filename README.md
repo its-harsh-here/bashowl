@@ -41,6 +41,8 @@ with `make deb`, which needs `debhelper`. `bashowl off` turns it off in one term
 | `touch`, `mkdir`, `mktemp`, `mkfifo`, `mknod` | what would be created, or that it is there already |
 | `truncate` | how much would be cut off |
 | `tar` | which files an archive would replace or create, and which archive a new one overwrites |
+| `zip`, `unzip` | which files an archive would replace, create or update, and what `zip -m` deletes |
+| `gzip`, `bzip2`, `xz`, `zstd` and `gunzip`, `unxz` and the rest | which files go, which new ones take their place, and which are skipped |
 | `git reset --hard`, `git checkout --`, `git restore`, `git branch -D` | the edits or commits that would be lost |
 | `kill`, `pkill`, `killall` | which programs would stop |
 | `./install.sh`, `bash -c '...'`, `curl ... \| bash`, `ssh` | what would run, and that nobody can know in advance what it does |
@@ -50,8 +52,8 @@ When it shows nothing, the command changes nothing, as with `ls`, `cat`, `date` 
 
 <!-- made by make lists: numbers -->
 
-Our list has 839 commands: all that a standard Debian 13 installs, and 39 more. 368 of them change nothing,
-so showing nothing is right. Of the other 471, none are complete, 32 are previewed but not with every option, and for 439
+Our list has 840 commands: all that a standard Debian 13 installs, and 40 more. 368 of them change nothing,
+so showing nothing is right. Of the other 472, none are complete, 46 are previewed but not with every option, and for 426
 one line says that there is no preview yet. [docs/coverage.md](docs/coverage.md) has them all.
 
 <!-- end -->

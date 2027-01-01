@@ -142,7 +142,8 @@ says "yes" for them.
 - [ ] `rsync`, with `--delete`, and `patch`.
 - [ ] `find -delete` and `-fprint`, and `sed` with all options, among them `sed -f -z`. All options have a preview or a reason why not.
   What is missing is the sudo box in 0.6, as above, and `find -exec`, which is a box in 0.5.
-- [ ] `unzip`, with `-o`, `zip`, and the compression tools: `gzip`, `bzip2`, `xz`, `zstd` and their other names.
+- [ ] `unzip`, with `-o`, `zip`, and the compression tools: `gzip`, `bzip2`, `xz`, `zstd` and their other names. All of them have a preview or a
+  reason why not. What is missing is the sudo box in 0.6, as above.
 - [ ] `tee`, `dd`, `split`, `csplit`, `sort -o`, `uniq` and `shuf -o`. That completes coreutils.
 - [ ] `crontab`, with `-r`.
 - [ ] `curl` and `wget` writing to a file.

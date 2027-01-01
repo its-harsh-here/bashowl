@@ -6,19 +6,20 @@ Every command a standard Debian 13 installs, what kind of command it is, and whe
 
 | Kind | What it means | yes | partly | no |
 |---|---|---|---|---|
-| 1 | Changes things, and reading shows what | 0 | 22 | 230 |
+| 1 | Changes things, and reading shows what | 0 | 31 | 221 |
 | 2 | Can be asked to simulate | 0 | 0 | 5 |
 | 3 | Can be looked up | 0 | 3 | 49 |
 | 4 | Only reads, or changes only this shell | 368 | 0 | 0 |
 | 5 | Runs other code, or does what you decide inside it | 0 | 4 | 119 |
-| | **All 800** | **368** | **29** | **403** |
+| | **All 800** | **368** | **38** | **394** |
 
 <!-- end -->
 
 - **yes**: bashowl gives the right answer. For commands that change nothing (kind 4), that is showing nothing.
 - **partly**: there is a preview, but not for every option in the manual page, or it isn't checked in every place yet. Most of the missing options are declined with a reason.
   The wrong previews we know of are listed below. More than 1,500 names at once get "at least" from `rm` and "no preview" from `mv`, `cp`,
-  `install`, `ln`, `rmdir`, `unlink` and `shred`.
+  `install`, `ln`, `rmdir`, `unlink`, `shred` and the zip and compression tools. `gzip -r` and its relatives look at the first 500 files, and `unzip` at
+  the first 1,000 in an archive, and then say "at least".
 - **no**: one dim line says that there is no preview yet, or what would run. A command that isn't in this list gets such a line too. Uses that
   only read show nothing, such as `date`, `sort a.txt` and `systemctl status`. bashowl knows these only for the more common commands, so for others
   the line also comes when nothing would change. `python3 tests/lines.py` checks every command in this list.
@@ -107,7 +108,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `bridge` | iproute2 | 3 | no |  |
 | `bsd-mailx` | bsd-mailx * | 5 | no |  |
 | `builtin` | bash (built in) | 5 | partly | only looks at the command behind it |
-| `bunzip2` | bzip2 | 1 | no |  |
+| `bunzip2` | bzip2 | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `busctl` | systemd | 5 | no |  |
 | `bzcat` | bzip2 | 4 | yes |  |
 | `bzcmp` | bzip2 | 4 | yes |  |
@@ -116,7 +117,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `bzexe` | bzip2 | 1 | no |  |
 | `bzfgrep` | bzip2 | 4 | yes |  |
 | `bzgrep` | bzip2 | 4 | yes |  |
-| `bzip2` | bzip2 | 1 | no |  |
+| `bzip2` | bzip2 | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `bzip2recover` | bzip2 | 1 | no |  |
 | `bzless` | bzip2 | 4 | yes |  |
 | `bzmore` | bzip2 | 4 | yes |  |
@@ -333,9 +334,9 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `grpconv` | passwd | 1 | no |  |
 | `grpunconv` | passwd | 1 | no |  |
 | `gtbl` | groff-base | 4 | yes |  |
-| `gunzip` | gzip | 1 | no |  |
+| `gunzip` | gzip | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `gzexe` | gzip | 1 | no |  |
-| `gzip` | gzip | 1 | no | -c writes nothing |
+| `gzip` | gzip | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `h2ph` | perl | 1 | no |  |
 | `h2xs` | perl | 1 | no |  |
 | `halt` | systemd-sysv | 3 | no | the whole machine |
@@ -440,7 +441,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `lzfgrep` | xz-utils | 4 | yes |  |
 | `lzgrep` | xz-utils | 4 | yes |  |
 | `lzless` | xz-utils | 4 | yes |  |
-| `lzma` | xz-utils | 1 | no |  |
+| `lzma` | xz-utils | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `lzmainfo` | xz-utils | 4 | yes |  |
 | `lzmore` | xz-utils | 4 | yes |  |
 | `Mail` | bsd-mailx * | 5 | no |  |
@@ -780,16 +781,16 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `umount` | mount | 3 | no |  |
 | `unalias` | bash (built in) | 4 | yes | changes only this shell |
 | `uname` | coreutils | 4 | yes |  |
-| `uncompress` | gzip | 1 | no |  |
+| `uncompress` | gzip | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `unexpand` | coreutils | 4 | yes |  |
 | `uniq` | coreutils | 1 | no | a second name is the output file |
 | `unix_chkpwd` | libpam-modules-bin | 4 | yes |  |
 | `unix_update` | libpam-modules-bin | 1 | no |  |
 | `unlink` | coreutils | 1 | partly | every option; not yet checked in root's shell and behind sudo |
-| `unlzma` | xz-utils | 1 | no |  |
+| `unlzma` | xz-utils | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `unset` | bash (built in) | 4 | yes | changes only this shell |
 | `unshare` | util-linux | 5 | no |  |
-| `unxz` | xz-utils | 1 | no |  |
+| `unxz` | xz-utils | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `update-alternatives` | dpkg | 1 | no |  |
 | `update-ca-certificates` | ca-certificates | 1 | no |  |
 | `update-exim4.conf` | exim4-config * | 1 | no |  |
@@ -837,7 +838,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `xauth` | xauth * | 1 | no |  |
 | `xsubpp` | perl | 1 | no |  |
 | `xxd` | xxd * | 1 | no | a second name is the output file |
-| `xz` | xz-utils | 1 | no |  |
+| `xz` | xz-utils | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `xzcat` | xz-utils | 4 | yes |  |
 | `xzcmp` | xz-utils | 4 | yes |  |
 | `xzdiff` | xz-utils | 4 | yes |  |
@@ -869,7 +870,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 
 <!-- made by make lists: more -->
 
-39 commands: 0 yes, 3 partly, 36 no.
+40 commands: 0 yes, 8 partly, 32 no.
 
 | Command | Package | Kind | Today | Note |
 |---|---|---|---|---|
@@ -904,13 +905,14 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `sudo` | sudo | 5 | partly | a wrapper: options such as -u are declined |
 | `sudoedit` | sudo | 5 | no |  |
 | `ufw` | ufw | 2 | no | has --dry-run |
-| `unzip` | unzip | 1 | no |  |
-| `unzstd` | zstd | 1 | no |  |
+| `unzip` | unzip | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like; archives with a password, -M, -B, -L, -U, -: and -^ are declined |
+| `unzstd` | zstd | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like |
 | `update-grub` | grub2-common | 1 | no |  |
 | `update-initramfs` | initramfs-tools | 1 | no |  |
 | `vim` | vim | 5 | no | an editor: what changes is decided inside it |
 | `visudo` | sudo | 5 | no |  |
-| `zip` | zip | 1 | no |  |
-| `zstd` | zstd | 1 | no |  |
+| `zip` | zip | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like; -F, -A, -J, -U, -FS, -@, -s, -lf, -o and -TT are declined |
+| `zstd` | zstd | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like; --filelist, --rm with -c and a few more are declined |
+| `zstdmt` | zstd | 1 | partly | as zstd, with all cores |
 
 <!-- end -->

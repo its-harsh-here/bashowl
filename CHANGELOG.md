@@ -11,6 +11,11 @@ New:
   making an archive, adding to one (`-r`, `-u`, `-A`) and taking out of one (`--delete`). `tar cf old.tar folder` used to say nothing when it
   replaced old.tar, and `--remove-files` nothing about what it deletes. Where the tar of Ubuntu and Fedora does something else than Debian's,
   the answer is "no preview".
+- Previews for `unzip` and `zip`. `unzip` says which files it would replace, which ones `-n`, `-u` and `-f` leave alone, and when it stops to
+  ask. `zip` says what `-m` deletes and what `-d` takes out. Archives with a password, `zip -FS` and a few rare options get "no preview".
+  `zip -sf -m` does too: it says it only shows files, and deletes them.
+- Previews for `gzip`, `bzip2`, `xz`, `zstd` and their other names: `gunzip`, `uncompress`, `bunzip2`, `unxz`, `lzma`, `unlzma`, `unzstd` and
+  `zstdmt`. They say which files go, which ones take their place, and which are skipped, such as links.
 - `bashowl help` and a manual page, `man bashowl`. Both name every setting and every command with a preview.
 - Previews for `ln`, `install`, `rmdir`, `unlink` and `shred`. `ln -s` says when the link leads nowhere.
 - `mv`, `cp` and `rm` with every option in their manual pages, among them `-b`, `-u`, `-t`, `-T`, `cp --parents`, `cp -l` and `mv --exchange`.

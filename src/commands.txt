@@ -50,7 +50,7 @@ break                4 yes    built-in
 bridge               3 no     iproute2
 bsd-mailx            5 no     bsd-mailx*
 builtin              5 partly built-in             only looks at the command behind it
-bunzip2              1 no     bzip2
+bunzip2              1 partly bzip2                every option; still to come with 0.6: behind sudo -u and the like
 busctl               5 no     systemd
 bzcat                4 yes    bzip2
 bzcmp                4 yes    bzip2
@@ -59,7 +59,7 @@ bzegrep              4 yes    bzip2
 bzexe                1 no     bzip2
 bzfgrep              4 yes    bzip2
 bzgrep               4 yes    bzip2
-bzip2                1 no     bzip2
+bzip2                1 partly bzip2                every option; still to come with 0.6: behind sudo -u and the like
 bzip2recover         1 no     bzip2
 bzless               4 yes    bzip2
 bzmore               4 yes    bzip2
@@ -276,9 +276,9 @@ grpck                1 no     passwd               -r only reads
 grpconv              1 no     passwd
 grpunconv            1 no     passwd
 gtbl                 4 yes    groff-base
-gunzip               1 no     gzip
+gunzip               1 partly gzip                 every option; still to come with 0.6: behind sudo -u and the like
 gzexe                1 no     gzip
-gzip                 1 no     gzip                 -c writes nothing
+gzip                 1 partly gzip                 every option; still to come with 0.6: behind sudo -u and the like
 h2ph                 1 no     perl
 h2xs                 1 no     perl
 halt                 3 no     systemd-sysv         the whole machine
@@ -383,7 +383,7 @@ lzegrep              4 yes    xz-utils
 lzfgrep              4 yes    xz-utils
 lzgrep               4 yes    xz-utils
 lzless               4 yes    xz-utils
-lzma                 1 no     xz-utils
+lzma                 1 partly xz-utils             every option; still to come with 0.6: behind sudo -u and the like
 lzmainfo             4 yes    xz-utils
 lzmore               4 yes    xz-utils
 Mail                 5 no     bsd-mailx*
@@ -723,16 +723,16 @@ umask                4 yes    built-in             changes only this shell
 umount               3 no     mount
 unalias              4 yes    built-in             changes only this shell
 uname                4 yes    coreutils
-uncompress           1 no     gzip
+uncompress           1 partly gzip                 every option; still to come with 0.6: behind sudo -u and the like
 unexpand             4 yes    coreutils
 uniq                 1 no     coreutils            a second name is the output file
 unix_chkpwd          4 yes    libpam-modules-bin
 unix_update          1 no     libpam-modules-bin
 unlink               1 partly coreutils            every option; not yet checked in root's shell and behind sudo
-unlzma               1 no     xz-utils
+unlzma               1 partly xz-utils             every option; still to come with 0.6: behind sudo -u and the like
 unset                4 yes    built-in             changes only this shell
 unshare              5 no     util-linux
-unxz                 1 no     xz-utils
+unxz                 1 partly xz-utils             every option; still to come with 0.6: behind sudo -u and the like
 update-alternatives  1 no     dpkg
 update-ca-certificates 1 no     ca-certificates
 update-exim4.conf    1 no     exim4-config*
@@ -780,7 +780,7 @@ xargs                5 no     findutils            the command behind it can be 
 xauth                1 no     xauth*
 xsubpp               1 no     perl
 xxd                  1 no     xxd*                 a second name is the output file
-xz                   1 no     xz-utils
+xz                   1 partly xz-utils             every option; still to come with 0.6: behind sudo -u and the like
 xzcat                4 yes    xz-utils
 xzcmp                4 yes    xz-utils
 xzdiff               4 yes    xz-utils
@@ -838,11 +838,12 @@ sqlite3              5 no     sqlite3              a statement on the command li
 sudo                 5 partly sudo                 a wrapper: options such as -u are declined
 sudoedit             5 no     sudo
 ufw                  2 no     ufw                  has --dry-run
-unzip                1 no     unzip
-unzstd               1 no     zstd
+unzip                1 partly unzip                every option; still to come with 0.6: behind sudo -u and the like; archives with a password, -M, -B, -L, -U, -: and -^ are declined
+unzstd               1 partly zstd                 every option; still to come with 0.6: behind sudo -u and the like
 update-grub          1 no     grub2-common
 update-initramfs     1 no     initramfs-tools
 vim                  5 no     vim                  an editor: what changes is decided inside it
 visudo               5 no     sudo
-zip                  1 no     zip
-zstd                 1 no     zstd
+zip                  1 partly zip                  every option; still to come with 0.6: behind sudo -u and the like; -F, -A, -J, -U, -FS, -@, -s, -lf, -o and -TT are declined
+zstd                 1 partly zstd                 every option; still to come with 0.6: behind sudo -u and the like; --filelist, --rm with -c and a few more are declined
+zstdmt               1 partly zstd                 as zstd, with all cores

@@ -88,7 +88,8 @@ header .logo{margin-right:auto;display:flex}header .logo img{display:block;heigh
 <tr><td><code>rm</code>, <code>rmdir</code>, <code>shred</code>, <code>find -delete</code>, <code>git clean</code></td><td>Every file that would go, and how big they are</td></tr>
 <tr><td><code>mv</code>, <code>cp</code>, <code>ln</code>, <code>install</code>, <code>&gt; file</code>, <code>tee</code>, <code>dd</code></td><td>What would be overwritten, moved or created</td></tr>
 <tr><td><code>sed -i</code></td><td>How many lines change, with the first one before and after</td></tr>
-<tr><td><code>chmod</code>, <code>chown</code>, <code>tar</code></td><td>Which files change, and which ones an archive would replace or create</td></tr>
+<tr><td><code>chmod</code>, <code>chown</code></td><td>Which files change, and whose they become</td></tr>
+<tr><td><code>tar</code>, <code>zip</code>, <code>unzip</code>, <code>gzip</code>, <code>xz</code></td><td>Which files would be replaced, created or deleted</td></tr>
 <tr><td><code>git reset --hard</code>, <code>git checkout --</code>, <code>git branch -D</code></td><td>The edits and commits you would lose</td></tr>
 <tr><td><code>kill</code>, <code>pkill</code>, <code>killall</code></td><td>Which programs would stop</td></tr>
 </tbody></table>
@@ -129,7 +130,8 @@ footer{background:var(--navy);color:var(--cream);border-top:1.5px solid light-da
 const $ = id => document.getElementById(id), line = $('line'), still = matchMedia('(prefers-reduced-motion: reduce)');
 let files = Preview.folder(), past = [], timer = 0;
 const TRIES = ['cp *.log backup', 'mv draft.txt notes.txt', 'rm -r build', "sed -i 's/staging/www/' app.conf", 'sort names.txt > names.txt', "find . -name '*.jpg' -delete", 'chmod -R 777 .'];
-const JOBS = [['unzip -o', 'It replaces your files with the ones in the archive.'], ['ln -sf', 'It removes whatever already has the name of the link.'], ['truncate -s 0', 'It empties a file in one go.'], ['rsync --delete', 'It removes files that are missing on the other side.'],
+const JOBS = [['rsync --delete', 'It removes files that are missing on the other side.'],
+  ['patch', 'It changes many files at once.'],
   ['git push --force', 'It can drop commits that other people already have.'], ['git stash drop', 'It throws away edits that are saved nowhere else.'], ['crontab -r', 'It deletes your whole schedule without asking, and sits one key away from -e.'], ['apt remove', 'It can take other programs with it.']];
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 

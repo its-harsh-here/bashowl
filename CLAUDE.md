@@ -83,6 +83,7 @@ and when a command is finished, and docs/decisions.md the choices already made.
 - A small system may lack a tool the engine asks. Without `diff`, as in Fedora's container image, `sed -i` seemed to change nothing.
 - `mv a b` renames before it checks its options together, so `mv -n -b a new` ends with an error and has moved the file all the same.
 - What a version number promises can be wrong: Ubuntu 24.04's coreutils 9.4 knows `--update=none-fail`, which came with 9.5. Ask `--help` for the option, as `_owl_offers` does.
+- `zip -sf` only shows what zip would do, its manual says. With `-m` it deletes the files all the same. Run a tool under `strace` with each option before the engine asks it.
 - git's messages are translated. Read them with LC_ALL=C.
 - `history_tokenize` splits `&>>` into `&>` and `>`.
 - `sscanf` and `strtol`, compiled on a new system, need its C library. The plugin then doesn't load on Debian 12, and neither does the ready-made one in docs/try-bashowl.sh.

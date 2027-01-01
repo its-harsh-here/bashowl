@@ -1333,7 +1333,7 @@ break                4 yes    built-in
 bridge               3 no     iproute2
 bsd-mailx            5 no     bsd-mailx*
 builtin              5 partly built-in             only looks at the command behind it
-bunzip2              1 no     bzip2
+bunzip2              1 partly bzip2                every option; still to come with 0.6: behind sudo -u and the like
 busctl               5 no     systemd
 bzcat                4 yes    bzip2
 bzcmp                4 yes    bzip2
@@ -1342,7 +1342,7 @@ bzegrep              4 yes    bzip2
 bzexe                1 no     bzip2
 bzfgrep              4 yes    bzip2
 bzgrep               4 yes    bzip2
-bzip2                1 no     bzip2
+bzip2                1 partly bzip2                every option; still to come with 0.6: behind sudo -u and the like
 bzip2recover         1 no     bzip2
 bzless               4 yes    bzip2
 bzmore               4 yes    bzip2
@@ -1559,9 +1559,9 @@ grpck                1 no     passwd               -r only reads
 grpconv              1 no     passwd
 grpunconv            1 no     passwd
 gtbl                 4 yes    groff-base
-gunzip               1 no     gzip
+gunzip               1 partly gzip                 every option; still to come with 0.6: behind sudo -u and the like
 gzexe                1 no     gzip
-gzip                 1 no     gzip                 -c writes nothing
+gzip                 1 partly gzip                 every option; still to come with 0.6: behind sudo -u and the like
 h2ph                 1 no     perl
 h2xs                 1 no     perl
 halt                 3 no     systemd-sysv         the whole machine
@@ -1666,7 +1666,7 @@ lzegrep              4 yes    xz-utils
 lzfgrep              4 yes    xz-utils
 lzgrep               4 yes    xz-utils
 lzless               4 yes    xz-utils
-lzma                 1 no     xz-utils
+lzma                 1 partly xz-utils             every option; still to come with 0.6: behind sudo -u and the like
 lzmainfo             4 yes    xz-utils
 lzmore               4 yes    xz-utils
 Mail                 5 no     bsd-mailx*
@@ -2006,16 +2006,16 @@ umask                4 yes    built-in             changes only this shell
 umount               3 no     mount
 unalias              4 yes    built-in             changes only this shell
 uname                4 yes    coreutils
-uncompress           1 no     gzip
+uncompress           1 partly gzip                 every option; still to come with 0.6: behind sudo -u and the like
 unexpand             4 yes    coreutils
 uniq                 1 no     coreutils            a second name is the output file
 unix_chkpwd          4 yes    libpam-modules-bin
 unix_update          1 no     libpam-modules-bin
 unlink               1 partly coreutils            every option; not yet checked in root's shell and behind sudo
-unlzma               1 no     xz-utils
+unlzma               1 partly xz-utils             every option; still to come with 0.6: behind sudo -u and the like
 unset                4 yes    built-in             changes only this shell
 unshare              5 no     util-linux
-unxz                 1 no     xz-utils
+unxz                 1 partly xz-utils             every option; still to come with 0.6: behind sudo -u and the like
 update-alternatives  1 no     dpkg
 update-ca-certificates 1 no     ca-certificates
 update-exim4.conf    1 no     exim4-config*
@@ -2063,7 +2063,7 @@ xargs                5 no     findutils            the command behind it can be 
 xauth                1 no     xauth*
 xsubpp               1 no     perl
 xxd                  1 no     xxd*                 a second name is the output file
-xz                   1 no     xz-utils
+xz                   1 partly xz-utils             every option; still to come with 0.6: behind sudo -u and the like
 xzcat                4 yes    xz-utils
 xzcmp                4 yes    xz-utils
 xzdiff               4 yes    xz-utils
@@ -2121,17 +2121,172 @@ sqlite3              5 no     sqlite3              a statement on the command li
 sudo                 5 partly sudo                 a wrapper: options such as -u are declined
 sudoedit             5 no     sudo
 ufw                  2 no     ufw                  has --dry-run
-unzip                1 no     unzip
-unzstd               1 no     zstd
+unzip                1 partly unzip                every option; still to come with 0.6: behind sudo -u and the like; archives with a password, -M, -B, -L, -U, -: and -^ are declined
+unzstd               1 partly zstd                 every option; still to come with 0.6: behind sudo -u and the like
 update-grub          1 no     grub2-common
 update-initramfs     1 no     initramfs-tools
 vim                  5 no     vim                  an editor: what changes is decided inside it
 visudo               5 no     sudo
-zip                  1 no     zip
-zstd                 1 no     zstd
+zip                  1 partly zip                  every option; still to come with 0.6: behind sudo -u and the like; -F, -A, -J, -U, -FS, -@, -s, -lf, -o and -TT are declined
+zstd                 1 partly zstd                 every option; still to come with 0.6: behind sudo -u and the like; --filelist, --rm with -c and a few more are declined
+zstdmt               1 partly zstd                 as zstd, with all cores
 END_OF_THIS_PART
 }
 file_rules() { # folder : one file for each command
+cat > "$1/bunzip2.bash" <<'END_OF_THIS_PART' || return
+# bunzip2: unpacks files that bzip2 made, and puts each in the place of the old one
+# kind: 1
+# options: -c, -d, -z, -f, -t, -k, -s, -q, -1, -9, -v, -h, --stdout, --decompress, --compress, --force, --test, --keep, --small,
+#     --quiet, --exponential, --repetitive-best, --repetitive-fast, --fast, --best, --verbose, --help
+# declined: -L, -V, --version, --license
+# folder: for x in a b c; do echo $x > $x; bzip2 $x; done; echo new > b; head -c 20 a.bz2 > cut.bz2; cp a.bz2 plain; mkdir d; cp a.bz2 d.bz2; cp a.bz2 secret.bz2; chmod 0 secret.bz2; cp a.bz2 'my file.bz2'
+# examples:
+#   $ bunzip2 a.bz2
+#   deletes 1 file (39 B): a.bz2
+#   creates 1 file: a
+#   the new file holds what was in the old one
+#   $ bunzip2 -k a.bz2 "my file.bz2"
+#   creates 2 files: a  my file
+#   $ bunzip2 b.bz2
+#   b exists, so bunzip2 leaves it alone
+#   $ bunzip2 -f b.bz2 c.bz2
+#   deletes 2 files (78 B): b.bz2  c.bz2
+#   overwrites 1 file (4 B): b
+#   creates 1 file: c
+#   each new file holds what was in the old one
+#   $ bunzip2 plain
+#   deletes 1 file (39 B): plain
+#   creates 1 file: plain.out
+#   plain does not end in .bz2, so bunzip2 adds .out to the name
+#   the new file holds what was in the old one
+#   $ bunzip2 cut.bz2
+#   cut.bz2 is not a file bunzip2 can unpack
+#   $ bunzip2 a.bz2 cut.bz2
+#   no preview: one of these files is damaged or something else, and bunzip2 may stop there
+#   $ bunzip2 -f d.bz2
+#   no preview: d is a folder, and bunzip2 deletes it if it is empty
+#   $ bunzip2 secret.bz2
+#   you may not read secret.bz2
+#   $ bunzip2 a
+#   a does not exist
+#   $ bunzip2 -c a.bz2 > b
+#   overwrites 1 file (4 B): b
+#   > empties the file first
+#   $ bunzip2 -t a.bz2
+
+_owl_bunzip2() { _owl_load bzip2 && _owl_bunzip2 "$@"; }
+END_OF_THIS_PART
+cat > "$1/bzip2.bash" <<'END_OF_THIS_PART' || return
+# bzip2: compresses files, and puts each new file in the place of the old one
+# kind: 1
+# options: -c, -d, -z, -f, -t, -k, -s, -q, -1, -9, -v, -h, --stdout, --decompress, --compress, --force, --test, --keep, --small,
+#     --quiet, --exponential, --repetitive-best, --repetitive-fast, --fast, --best, --verbose, --help
+# declined: -L, -V, --version, --license
+# folder: mkdir -p old; echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; echo 1 > 'my file'; echo old > c.log; bzip2 -k c.log; echo new > c.log; ln -s a.log link; echo 5 > hard; ln hard hard2; echo nothing > broken.bz2; echo 7 > secret; chmod 0 secret; echo 8 > web.tar; bzip2 web.tar; mv web.tar.bz2 web.tbz
+# examples:
+#   $ bzip2 a.log
+#   deletes 1 file (10 B): a.log
+#   creates 1 file: a.log.bz2
+#   the new file holds what was in the old one
+#   $ bzip2 -k a.log b.log
+#   creates 2 files: a.log.bz2  b.log.bz2
+#   $ bzip2 c.log
+#   c.log.bz2 exists, so bzip2 leaves it alone
+#   $ bzip2 -f c.log
+#   deletes 1 file (4 B): c.log
+#   overwrites 1 file (42 B): c.log.bz2
+#   the new file holds what was in the old one
+#   $ bzip2 -d web.tbz
+#   deletes 1 file (39 B): web.tbz
+#   creates 1 file: web.tar
+#   the new file holds what was in the old one
+#   $ bzip2 -d broken.bz2
+#   broken.bz2 is not a file bzip2 can unpack
+#   $ bzip2 -df broken.bz2
+#   no preview: broken.bz2 is not a file from bzip2, and -f may copy it as it is
+#   $ bzip2 -f c.log.bz2
+#   c.log.bz2 already ends in .bz2, so bzip2 refuses
+#   $ bzip2 old
+#   old is a folder, so bzip2 skips it
+#   $ bzip2 link
+#   link is a link, and bzip2 skips those without -f
+#   $ bzip2 -f link
+#   deletes 1 file (5 B): link
+#   creates 1 file: link.bz2
+#   the new file holds what was in the old one
+#   $ bzip2 hard
+#   hard has a second name, and bzip2 skips such files without -f
+#   $ bzip2 secret nofile
+#   you may not read secret
+#   nofile does not exist
+#   $ bzip2 -- "my file"
+#   deletes 1 file (2 B): my file
+#   creates 1 file: my file.bz2
+#   the new file holds what was in the old one
+#   $ bzip2 -c a.log > new
+#   creates 1 file: new
+#   $ bzip2 -t c.log.bz2
+#   $ bzip2 -ct c.log.bz2
+#   bzip2 stops with an error: -c and -t do not go together
+#   $ bzip2 --outfile a.log
+#   bzip2 stops with an error: it does not know --outfile
+
+_owl_bunzip2() { local un_=1; _owl_bzip2 "$@"; }
+_owl_bzip2() {
+  _owl_load gzip && _owl_installed || return
+  local w tells= job=z only= force= keep= recurse= plain= un= all out T e i p k file sound names=()
+  local o= look=() order=() deep=() keys=(); local -A now=() had=() hard=() path=()
+  [[ $un_ ]] && job=d
+  for w in BZIP2 BZIP; do _owl_environment "$w" || return; [[ ${reply[0]} ]] && { why="bzip2 also takes options from $w here"; return; }; done
+  _owl_pack_all "$@" || return; all=("${reply[@]}")
+  for w in "${all[@]}"; do                                                  # a name can come before an option, and every -- is skipped
+    if [[ $w == -- ]]; then plain=1; elif [[ $w != -* || $plain ]]; then names+=("$w"); fi
+  done
+  for w in "${all[@]}"; do                                                  # letters first, then the long options
+    [[ $w == -- ]] && break; [[ $w == -[!-]* ]] || continue
+    for (( i = 1; i < ${#w}; i++ )); do
+      case ${w:i:1} in
+        c) only=c ;; [zdt]) job=${w:i:1} ;; f) force=1 ;; k) keep=1 ;; [sqv1-9]) ;; h) return ;; [VL]) tells=1 ;;
+        *) [[ $tells ]] && break 2; _owl_fails "$cmd stops with an error: it does not know $w"; return ;;
+      esac
+    done
+  done
+  for w in "${all[@]}"; do
+    case $w in
+      --) break ;; --stdout) only=c ;; --decompress) job=d ;; --compress) job=z ;; --test) job=t ;; --force) force=1 ;; --keep) keep=1 ;;
+      --small | --quiet | --exponential | --repetitive-best | --repetitive-fast | --fast | --best | --verbose) ;; --help) return ;; --version | --license) tells=1 ;;
+      --*) [[ $tells ]] && break; _owl_fails "$cmd stops with an error: it does not know $w"; return ;;
+    esac
+  done
+  [[ $tells ]] && { last=maybe; (( ${#names[@]} )) && why="with -V or -L, the bzip2 of Fedora goes on with the files and others stop"; return; }
+  args=("${names[@]}"); [[ $job == z ]] || un=1
+  [[ $job == t && $only ]] && { _owl_fails "$cmd stops with an error: -c and -t do not go together"; return; }
+  if (( ! ${#args[@]} )); then args=(-) only=${only:-c}; else for w in "${args[@]}"; do [[ $w == - ]] && { why="a file with the name - is not covered yet"; return; }; done; fi
+  [[ $job == t ]] && only=t
+  if [[ $only ]]; then _owl_pack_reads bzip2; return; fi
+  _owl_pack_start || return
+  for (( i = 0; i < ${#args[@]}; i++ )); do
+    p=${args[i]} k=${keys[i]} e=
+    _owl_pack_is "$p" "$k"
+    for w in .bz2 .bz .tbz2 .tbz; do [[ $p == *"$w" ]] && { e=$w; break; }; done
+    [[ ${p##*/} == "$e" && $un ]] && { why="a name such as $p is not covered yet"; return; }
+    [[ $T == o && $force ]] && { why="$p is not a regular file"; return; }
+    _owl_pack_source "$force" || { [[ $why ]] && return; continue; }
+    if [[ ! $un ]]; then
+      [[ $e ]] && { _owl_fails "$p already ends in $e, so $cmd refuses"; continue; }
+      out=$p.bz2
+    elif [[ $e ]]; then out=${p%"$e"}; [[ $e == .t* ]] && out+=.tar
+    else out=$p.out; note+=("$p does not end in .bz2, so $cmd adds .out to the name"); fi
+    _owl_pack_is "$out" "${k%/*}/${out##*/}"
+    if [[ $T && ! $force ]]; then _owl_fails "$out exists, so $cmd leaves it alone"; continue
+    elif [[ $T == d ]]; then why="$out is a folder, and $cmd deletes it if it is empty"; return
+    elif [[ $T && $T != new && ! -r $out ]]; then _owl_fails "$cmd cannot replace $out"; continue; fi
+    [[ ! $force && ${hard[$p]} ]] && { _owl_fails "$p has a second name, and $cmd skips such files without -f"; continue; }
+    _owl_pack_put || return
+  done
+  _owl_pack_end bzip2 -t
+}
+END_OF_THIS_PART
 cat > "$1/chgrp.bash" <<'END_OF_THIS_PART' || return
 # chgrp: gives files another group
 # kind: 1
@@ -2977,6 +3132,335 @@ _owl_git_blind() { # words after it : says so, unless the name is still being ty
   _owl_blind "no preview for git $sub yet"
 }
 END_OF_THIS_PART
+cat > "$1/gunzip.bash" <<'END_OF_THIS_PART' || return
+# gunzip: unpacks files that gzip or compress made, and puts each in the place of the old one
+# kind: 1
+# options: -a, -c, -d, -f, -h, -k, -l, -L, -n, -N, -q, -r, -S .x, -t, -v, -V, --stdout, --to-stdout, --decompress, --uncompress, --force,
+#     --help, --keep, --list, --license, --no-name, --name, --quiet, --silent, --recursive, --suffix=.x, --synchronous, --test, --verbose,
+#     --version, --ascii
+# declined: -S x
+# folder: mkdir -p old logs; for x in a b c d; do echo $x > $x; gzip $x; done; echo new > b; echo 1 > 'my file'; gzip 'my file'; cat a.gz c.gz > two.gz; head -c 9 c.gz > cut.gz; echo 1 > plain; gzip -c plain > logs/x.gz; cp logs/x.gz logs/y.gz; echo 2 > logs/note; cp a.gz secret.gz; chmod 0 secret.gz; echo tar > w.tar; gzip -c w.tar > w.tgz; rm w.tar; echo 5 > hard.gz; ln hard.gz hard2.gz; cp c.gz dir.gz; mkdir dir; echo 1 > was; gzip was; mv was.gz now.gz
+# examples:
+#   $ gunzip a.gz
+#   deletes 1 file (24 B): a.gz
+#   creates 1 file: a
+#   the new file holds what was in the old one
+#   $ gunzip a
+#   deletes 1 file (24 B): a.gz
+#   creates 1 file: a
+#   the new file holds what was in the old one
+#   $ gunzip -k a.gz "my file.gz"
+#   creates 2 files: a  my file
+#   $ gunzip b.gz
+#   deletes 1 file (24 B): b.gz
+#   overwrites 1 file (4 B): b
+#   b exists, so gunzip asks first
+#   the new file holds what was in the old one
+#   $ gunzip -f b.gz
+#   deletes 1 file (24 B): b.gz
+#   overwrites 1 file (4 B): b
+#   the new file holds what was in the old one
+#   $ yes | gunzip b.gz
+#   b exists, so gunzip leaves it alone
+#   $ gunzip w.tgz
+#   deletes 1 file (30 B): w.tgz
+#   creates 1 file: w.tar
+#   the new file holds what was in the old one
+#   $ gunzip -N now.gz
+#   deletes 1 file (26 B): now.gz
+#   creates 1 file: was
+#   the new file holds what was in the old one
+#   $ gunzip cut.gz
+#   cut.gz is not a file gunzip can unpack
+#   $ gunzip a.gz cut.gz
+#   no preview: one of these files is damaged or something else, and gunzip may stop there
+#   $ gunzip plain
+#   plain does not end in .gz, so gunzip skips it
+#   $ gunzip -r logs
+#   deletes 2 files (56 B): logs/x.gz  logs/y.gz
+#   creates 2 files: logs/x  logs/y
+#   each new file holds what was in the old one
+#   $ gunzip secret.gz
+#   you may not read secret.gz
+#   $ sudo gunzip secret.gz
+#   no preview: you may not read secret.gz, so I cannot look inside
+#   $ gunzip dir.gz
+#   no preview: dir is a folder, so gunzip cannot unpack dir.gz
+#   $ gunzip hard.gz
+#   hard.gz has a second name, and gunzip skips such files without -f
+#   $ gunzip nofile
+#   nofile does not exist
+#   $ gunzip -c a.gz > b
+#   overwrites 1 file (4 B): b
+#   > empties the file first
+#   $ gunzip -t a.gz
+#   $ zcat x | gunzip
+
+_owl_gunzip() { local un_=1; _owl_load gzip && _owl_gzip "$@"; }
+END_OF_THIS_PART
+cat > "$1/gzip.bash" <<'END_OF_THIS_PART' || return
+# gzip: compresses files, and puts each new file in the place of the old one
+# kind: 1
+# options: -a, -c, -d, -f, -h, -k, -l, -L, -n, -N, -q, -r, -S .x, -t, -v, -V, -b 12, -1, -9, --ascii, --stdout, --to-stdout, --decompress,
+#     --uncompress, --force, --help, --keep, --list, --license, --no-name, --name, --quiet, --silent, --recursive, --suffix=.x, --synchronous,
+#     --test, --verbose, --version, --fast, --best, --bits=12, --rsyncable, --presume-input-tty
+# declined: -S x, --suffix=.GZ, --lzw
+# folder: mkdir -p old logs/in empty; echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; echo 1 > 'my file'; echo 2 > ./-odd; echo old > c.log; gzip -k c.log; echo new > c.log; ln -s a.log link; echo 3 > logs/x; echo 4 > logs/in/y; gzip -k logs/x; echo 5 > hard; ln hard hard2; echo 6 > stuck; chmod 4755 stuck; echo nothing > broken.gz; echo 7 > secret; chmod 0 secret; echo 8 > web.tar; gzip web.tar; mv web.tar.gz web.tgz
+# examples:
+#   $ gzip a.log
+#   deletes 1 file (10 B): a.log
+#   creates 1 file: a.log.gz
+#   the new file holds what was in the old one
+#   $ gzip -9v a.log b.log
+#   deletes 2 files (21 B): a.log  b.log
+#   creates 2 files: a.log.gz  b.log.gz
+#   each new file holds what was in the old one
+#   $ gzip -k a.log
+#   creates 1 file: a.log.gz
+#   $ gzip c.log
+#   deletes 1 file (4 B): c.log
+#   overwrites 1 file (30 B): c.log.gz
+#   c.log.gz exists, so gzip asks first
+#   the new file holds what was in the old one
+#   $ gzip -f c.log
+#   deletes 1 file (4 B): c.log
+#   overwrites 1 file (30 B): c.log.gz
+#   the new file holds what was in the old one
+#   $ gzip -d web.tgz
+#   deletes 1 file (30 B): web.tgz
+#   creates 1 file: web.tar
+#   the new file holds what was in the old one
+#   $ gzip -r logs
+#   deletes 2 files (4 B): logs/x  logs/in/y
+#   overwrites 1 file (24 B): logs/x.gz
+#   creates 1 file: logs/in/y.gz
+#   logs/x.gz exists, so gzip asks first
+#   each new file holds what was in the old one
+#   $ gzip -d broken.gz
+#   broken.gz is not a file gzip can unpack
+#   $ gzip c.log.gz
+#   c.log.gz already ends in .gz, so gzip leaves it
+#   $ gzip old
+#   old is a folder, so gzip skips it
+#   $ gzip link
+#   link is a link, and gzip skips those without -f
+#   $ gzip hard
+#   hard has a second name, and gzip skips such files without -f
+#   $ gzip -f stuck
+#   stuck runs with the rights of its owner or group, and gzip skips such files
+#   $ gzip secret
+#   you may not read secret
+#   $ gzip "my file" ./-odd nofile
+#   deletes 2 files (4 B): my file  -odd
+#   creates 2 files: my file.gz  -odd.gz
+#   nofile does not exist
+#   each new file holds what was in the old one
+#   $ gzip *.txt
+#   nothing matches *.txt
+#   $ gzip -c a.log > b.log
+#   overwrites 1 file (11 B): b.log
+#   > empties the file first
+#   $ gzip -c a.log > a.log.gz && rm a.log
+#   deletes 1 file (10 B): a.log
+#   creates 1 file: a.log.gz
+#   each part is judged on your files as they are now
+#   $ gzip -t c.log.gz
+#   $ gzip -l c.log.gz
+#   $ gzip -c a.log | wc -c
+#   $ gzip -y a.log
+#   gzip stops with an error: it does not know -y
+
+_owl_gunzip() { un_=1 _owl_gzip "$@"; }
+_owl_gzip() {
+  local w un=$un_ force= keep= only= names= recurse= quiet= suffix=.gz e i p k d T out sound asked= say
+  local look=() order=() deep=() keys=() o=; local -A now=() had=() hard=() path=()
+  _owl_installed && _owl_getopt 'a/ascii c/stdout /to-stdout d/decompress /uncompress f/force hH?/ k/keep l/list L/license n/no-name N/name q/quiet /silent r/recursive
+    S:/suffix: /synchronous t/test v/verbose V/ b:/bits: 123456789/fast /best /rsyncable /presume-input-tty /lzw' "$@" || { _owl_pack_order "$@"; return; }
+  for w in "${flags[@]}"; do
+    case $w in
+      --stdout | --to-stdout) only=${only:-c} ;; --list) only=l un=1 ;; --test) only=t un=1 ;;
+      --decompress | --uncompress) un=1 ;; --force) force=1 ;; --keep) keep=1 ;; --no-name) names= ;; --name) names=1 ;; --recursive) recurse=1 ;; --quiet | --silent) quiet=1 ;;
+      --suffix=*) suffix=${w#*=}
+        [[ $suffix =~ ^\.[a-z0-9]{1,20}$ && ! ( .taz.tgz == *"${suffix#.}" && $suffix != @(.z|.gz) ) ]] || { why="a suffix such as ${suffix:-nothing} is not covered yet"; return; } ;;
+      --bits=*) [[ ${w#*=} =~ ^[0-9]+$ ]] || { _owl_fails "$cmd stops with an error: -b needs a number"; return; } ;;
+      --lzw) why="--lzw is not covered yet"; return ;;
+      --license | -[hH?V]) args=(); return ;;                               # it prints that and stops
+    esac
+  done
+  (( ${#args[@]} )) || args=(-)
+  if [[ $only ]]; then _owl_pack_reads gzip; return; fi
+  _owl_pack_start || return
+  for (( i = 0; i < ${#args[@]}; i++ )); do
+    p=${args[i]} k=${keys[i]} d=${deep[i]} say=
+    _owl_pack_is "$p" "$k"
+    if [[ ! $T && $un ]] && ! _owl_gzip_ends "$p"; then                     # gunzip a.log finds a.log.gz
+      for e in "$suffix" .gz .z -z .Z; do _owl_pack_is "$p$e" "$k$e"; [[ $T ]] && { p+=$e k+=$e; break; }; done
+      [[ $T == d && $recurse ]] && { why="$p is a folder, and $cmd may go into it"; return; }
+      [[ $T == f && $(stat -c %h -- "$p" 2>/dev/null) != 1 ]] && hard[$p]=1
+    fi
+    [[ $T == new && ! $un && ! $force ]] && _owl_gzip_ends "$p" && continue
+    _owl_pack_source "$force" "$recurse" || { [[ $why ]] && return; continue; }
+    if [[ -u $p || -g $p ]]; then _owl_fails "$p runs with the rights of its owner or group, and $cmd skips such files"; continue; fi
+    [[ ! $force ]] && { _owl_pack_plain "with -f" || continue; }
+    _owl_gzip_ends "$p"
+    if [[ $un ]]; then
+      if [[ ! $e ]]; then
+        if [[ $quiet ]]; then last=maybe; elif [[ ! $recurse || " ${flags[*]} " == *" --verbose "* ]]; then _owl_fails "$p does not end in $suffix, so $cmd skips it"; fi; continue
+      fi
+      out=${p:0:${#p}-${#e}}; [[ ${e,,} == .t[ag]z ]] && out+=.tar
+      if [[ $names ]]; then
+        w=$(LC_ALL=C command gzip -lN -- "$p" 2>/dev/null); w=${w#*$'\n'}
+        [[ $w =~ ^\ *-?[0-9]+\ +-?[0-9]+\ +-?[0-9.]+%\ ([^$'\n']+)$ ]] || { why="the name inside $p could not be read"; return; }
+        w=${BASH_REMATCH[1]}; out=${w##*/}; [[ $p == */* ]] && out=${p%/*}/$out
+      fi
+    elif [[ $e && ! $force ]]; then [[ $recurse ]] || note+=("$p already ends in $e, so $cmd leaves it"); continue
+    else out=$p$suffix; fi
+    _owl_pack_is "$out" "${k%/*}/${out##*/}"
+    if [[ $d && $T ]] && { [[ ! $un && $force ]] || [[ $un ]] && _owl_gzip_ends "$out"; }; then why="what happens to $out depends on the order of the files in that folder"; return; fi
+    case $T in
+      d) [[ $un ]] && { why="$out is a folder, so $cmd cannot unpack $p"; return; }
+        [[ $force || $stdin ]] || note+=("$out exists, so $cmd asks first")
+        _owl_fails "$out is a folder, so $cmd leaves $p"; continue ;;
+      [flo]) [[ $force ]] || { _owl_pack_asks "$out" || continue; } ;;
+    esac
+    _owl_pack_put || return
+  done
+  _owl_pack_end gzip -t
+}
+_owl_gzip_ends() { # name : e becomes the ending gzip knows it by, if any
+  local s b=${1##*/}
+  for s in "$suffix" .gz .z .taz .tgz -gz -z _z; do [[ ${b,,} == ?*"$s" ]] && { e=${b: -${#s}}; return; }; done; e=; return 1
+}
+
+# ---- What gzip, bzip2, xz and zstd have in common ---------------------------------------------------------------------------
+# Each goes through its names in order. now[key] says what a name holds by then: nothing when it is gone, new when this command made it.
+# In the loop p is the name, k its full path, out the new name, and keep says that the old file stays.
+
+_owl_pack_order() { # words... : one of them is no option. But with -V or -h before it, the tool stops there and all is well
+  [[ $last == fail && " $*" == *' -'*[VLhH?]* ]] && why="$cmd may stop at one of these options before it comes to the wrong one"
+}
+_owl_pack_all() { # words... : all of them go into reply, but not so many that looking at each takes too long
+  _owl_all "$@" || return; (( ${#reply[@]} <= 1500 )) || { why="more than 1500 names are too many to check one by one"; return 1; }
+}
+_owl_installed() { type -P "$cmd" >/dev/null || { _owl_fails "$cmd is not installed here"; return 1; }; }
+_owl_pack_start() { # looks up the names in args, in one go, and with recurse what is in the folders among them
+  local p q i r=() f=() a=() b=()
+  for p in "${args[@]}"; do [[ $p == - ]] && { (( ${#args[@]} > 1 )) && why="- among other names is not covered yet"; args=(); _owl_pack_input; return 1; }; done
+  _owl_once "${args[@]}" || return
+  if [[ $recurse ]]; then
+    for i in "${!args[@]}"; do
+      p=${args[i]}
+      if [[ -d $p && ( ! -L $p || $force ) && ${#a[@]} -lt 500 ]]; then
+        [[ $p == */ ]] || p+=/; _owl_under "$p"; [[ $p == -* ]] && p=./$p
+        for q in "${found[@]:1:500}"; do
+          [[ ${kind[$q]} == d ]] && continue
+          [[ ${kind[$q]} == l && $force ]] && { why="the link $q in a folder is not covered yet with -f"; return 1; }
+          a+=("$q") b+=("${keys[i]}/${q#"$p"}"); deep[${#a[@]}-1]=1
+        done
+        (( ${#found[@]} > 501 )) && more=1 last=maybe
+      else a+=("$p") b+=("${keys[i]}"); fi
+    done
+    args=("${a[@]}") keys=("${b[@]}")
+  fi
+  for p in "${args[@]}"; do [[ -f $p && ! -L $p ]] && f+=("$p"); done
+  (( ${#f[@]} )) || return 0
+  readarray -t r < <(stat -c %h -- "${f[@]}" 2>/dev/null)
+  (( ${#r[@]} == ${#f[@]} )) || { why="these files could not be looked up"; return 1; }
+  for i in "${!r[@]}"; do [[ ${r[i]} == 1 ]] || hard[${f[i]}]=1; done
+}
+_owl_pack_screen() { # does its output go to the screen?
+  local i; [[ $sep == '|'* && $sep != '||' ]] && return 1
+  for (( i = 0; i < ${#redir[@]}; i += 2 )); do [[ ${redir[i]} == '>'* ]] && return 1; done; return 0
+}
+_owl_pack_input() { if [[ $un ]] || _owl_pack_screen; then last=maybe; else last=unknown; fi; } # what comes in may be damaged, and the screen gets nothing packed
+_owl_pack_is() { # name key : T says what is there by then: f, d, l, o for anything else, new, or nothing
+  if [[ ${now[$2]+x} ]]; then T=${now[$2]}; elif [[ -L $1 ]]; then T=l; elif [[ -d $1 ]]; then T=d; elif [[ -f $1 ]]; then T=f; elif [[ -e $1 ]]; then T=o; else T=; fi
+}
+_owl_pack_source() { # goes-through-links quiet-about-links : can it read p, a regular file? Otherwise it goes on with the next name
+  local q=$p
+  [[ ${deep[i]} && ${now[$k]+x} ]] && { why="$p is named twice, by itself and with its folder"; return 1; }
+  case $T in
+    '') _owl_missing "$p"; return 1 ;;
+    new) why="$p is made by this same command"; return 1 ;;
+    l) if [[ ! $1 ]]; then _owl_fails "$p is a link, and $cmd skips those without -f"; return 1; fi
+      [[ -e $p ]] || { if [[ $un ]]; then why="$p is a broken link"; else _owl_fails "$p is a broken link"; fi; return 1; }
+      q=$(realpath -- "$p"); [[ ${now[$q]+x} ]] && { why="$p leads to a file this same command changes"; return 1; } ;;
+  esac
+  if [[ -d $q ]]; then _owl_fails "$p is a folder, so $cmd skips it"; return 1
+  elif [[ ! -f $q ]]; then _owl_fails "$p is not a regular file, so $cmd skips it"; return 1
+  elif [[ ! -r $q ]]; then
+    if [[ ! $root ]]; then _owl_fails "you may not read $p"; return 1; elif [[ $un ]]; then why="you may not read $p, so I cannot look inside"; return 1; fi
+  fi
+  file=$q
+}
+_owl_pack_plain() { # what-else : most skip a file with a second name, and one with the sticky bit
+  if [[ -k $p ]]; then _owl_fails "$p has the sticky bit, and $cmd skips such files without -f"; return 1
+  elif [[ ${hard[$p]} ]]; then _owl_fails "$p has a second name, and $cmd skips such files without -f"; return 1; fi
+}
+_owl_pack_asks() { # name : it is there already. Only someone at the keyboard can say yes
+  if [[ $stdin ]]; then _owl_fails "$1 exists, so $cmd leaves it alone"; return 1; fi
+  note+=("$1 exists, so $cmd asks first"); last=maybe
+}
+_owl_pack_put() { # p becomes out. o is its full path, unless it stays in the same folder
+  local o=${o:-${k%/*}/${out##*/}}
+  [[ ${now[$o]} ]] && { why="$cmd would write $out twice"; return 1; }
+  [[ $o == "$k" ]] && { why="$out is the name it has already"; return 1; }
+  (( ${#out} > 200 )) && { why="a name as long as $out is not covered yet"; return 1; }
+  if [[ ! ${now[$o]+x} ]]; then order+=("$o") path[$o]=$out; [[ $T ]] && had[$o]=1; fi
+  now[$o]=new; [[ $un ]] && look+=("$file")
+  [[ $keep ]] && return
+  order+=("$k") path[$k]=$p had[$k]=1 now[$k]=
+}
+_owl_pack_end() { # tool options... : what has changed in the end? The tool itself says first whether the files it unpacks are whole
+  local q n=${#del[@]}; sound=ok
+  if (( ${#look[@]} )); then
+    _owl_pack_whole "$@" -- "${look[@]/#-/./-}"
+    case $?$1 in 0*) ;; 2gzip) why="gzip warns about $p, so this is not sure"; return ;; 137* | 124*) note+=("only right if ${look[1]+none of these files}${look[1]-"$p"} is ${look[1]-not }damaged: that takes too long to check") ;; *) sound=bad ;; esac
+    if [[ $sound == bad ]]; then
+      [[ $1 == bzip2 && $force ]] && { why="${look[1]-"$p"}${look[1]+one of these files} is not a file from bzip2, and -f may copy it as it is"; return; }
+      (( ${#args[@]} > 1 )) && { why="one of these files is damaged or something else, and $cmd may stop there"; return; }
+      (( ${#had[@]} > ${#look[@]} )) || [[ $keep && ${#had[@]} != 0 ]] && { why="$p is damaged or something else, and $cmd may delete $out all the same"; return; }
+      _owl_fails "$p is not a file $cmd can unpack"; return
+    fi
+  fi
+  for q in "${order[@]}"; do
+    if [[ ${now[$q]} ]]; then if [[ ${had[$q]} ]]; then over+=("${path[$q]}"); swap[${path[$q]}]=1; else make+=("${path[$q]}"); fi
+    elif [[ ${had[$q]} ]]; then del+=("${path[$q]}"); fi
+  done
+  (( more && ${#order[@]} + ${#note[@]} == 0 )) && { why="there are more than 500 files, and $cmd has nothing to do with the first ones"; return; }
+  needs=folder args+=("${path[@]}")
+  if (( ${#del[@]} - n > 1 )); then note+=("each new file holds what was in the old one"); elif (( ${#del[@]} > n )); then note+=("the new file holds what was in the old one"); fi
+}
+_owl_pack_reads() { # tool options... : it only writes to the screen or a pipe. Whether that goes well matters when more comes after it
+  local p q e a=("${args[@]}") i; last=unknown
+  if [[ $only == c && ! $un && $1 != zstd && ( $1 != gzip || ${a[0]} == - && ! $force ) ]] && _owl_pack_screen; then
+    _owl_fails "$cmd does not write what it compresses to the screen; it needs a > and a name"; return
+  fi
+  for i in "${!a[@]}"; do
+    p=${a[i]}
+    if [[ $un && $1 == gzip && $p != - && ! -e $p && ! -L $p ]] && ! _owl_gzip_ends "$p"; then for e in "${suffix:-.gz}" .gz .z -z .Z; do [[ -e $p$e ]] && { args+=("$p$e") a[i]=$p$e; break; }; done; fi
+  done
+  [[ $sep == @('&&'|'||') ]] || return
+  (( ${#a[@]} > 500 )) || [[ $1 == gzip && $un && $recurse ]] && { last=maybe; return; }
+  for p in "${a[@]}"; do [[ $p == - || $p -ef /dev/stdin ]] && { last=maybe; return; }; done
+  for i in "${!a[@]}"; do
+    p=${a[i]}
+    if [[ $recurse && -d $p || $1 == zstd* && -L $p && ! $force ]]; then last=maybe; return
+    elif [[ ! -e $p ]]; then _owl_missing "$p"; return
+    elif [[ -d $p ]]; then _owl_fails "$p is a folder, so $cmd skips it"; return
+    elif [[ ! -f $p || ! -r $p && $root ]]; then last=maybe; return
+    elif [[ ! -r $p ]]; then _owl_fails "you may not read $p"; return
+    elif [[ $1 == bzip2 && ! $un && $p == *@(.bz2|.bz|.tbz2|.tbz) ]]; then _owl_fails "$p already ends in .${p##*.}, so $cmd refuses"; return; fi
+    [[ $only == c && -L $p ]] && a[i]=$(realpath -- "$p")
+  done
+  last=ok; [[ $un ]] || return
+  _owl_pack_whole "$1" "-$([[ $only == l ]] && echo l || echo t)" "${@:2}" -- "${a[@]/#-/./-}"
+  case $? in 0) ;; 124 | 137) last=unknown ;; *) if [[ $force || $quiet ]]; then last=maybe; else last=fail; fi ;; esac
+}
+_owl_pack_whole() { # tool options... names : lets the tool itself read the files it would unpack, for a moment
+  GZIP='' BZIP2='' BZIP='' XZ_OPT='' XZ_DEFAULTS='' timeout -s KILL .2 "$@" &>/dev/null </dev/null
+}
+END_OF_THIS_PART
 cat > "$1/install.bash" <<'END_OF_THIS_PART' || return
 # install: copies files and sets their permissions, or makes folders
 # kind: 1
@@ -3334,6 +3818,26 @@ _owl_trail() { # path : is one of the new links on the way there? Its full name 
     else at=$p; fi
   done
 }
+END_OF_THIS_PART
+cat > "$1/lzma.bash" <<'END_OF_THIS_PART' || return
+# lzma: compresses files the way old versions of xz did, and puts each new file in the place of the old one
+# kind: 1
+# options: -d, -k, -f, -c, -t, -9, -e, -q, -v, --decompress, --keep, --force, --stdout
+# declined: --files, --single-stream
+# folder: echo 'GET / 200' > a.log; echo b > b.log; lzma -k b.log
+# examples:
+#   $ lzma a.log
+#   deletes 1 file (10 B): a.log
+#   creates 1 file: a.log.lzma
+#   the new file holds what was in the old one
+#   $ lzma -f b.log
+#   deletes 1 file (2 B): b.log
+#   overwrites 1 file (25 B): b.log.lzma
+#   the new file holds what was in the old one
+#   $ lzma b.log.lzma
+#   b.log.lzma already ends in .lzma, so lzma skips it
+
+_owl_lzma() { _owl_load xz && _owl_lzma "$@"; }
 END_OF_THIS_PART
 cat > "$1/mkdir.bash" <<'END_OF_THIS_PART' || return
 # mkdir: makes folders
@@ -5842,6 +6346,36 @@ _owl_truncate() {
   (( dropped )) && _owl_dropped
 }
 END_OF_THIS_PART
+cat > "$1/uncompress.bash" <<'END_OF_THIS_PART' || return
+# uncompress: unpacks files that compress or gzip made. On most systems it is gunzip under another name
+# kind: 1
+# options: -c, -f, -k, -q, -v, --stdout, --force, --keep
+# declined: -S x
+# folder: for x in a b c; do echo $x > $x; gzip $x; done; echo new > b; mv c.gz c.Z; echo 1 > plain
+# examples:
+#   $ uncompress a.gz
+#   deletes 1 file (24 B): a.gz
+#   creates 1 file: a
+#   the new file holds what was in the old one
+#   $ uncompress c.Z
+#   deletes 1 file (24 B): c.Z
+#   creates 1 file: c
+#   the new file holds what was in the old one
+#   $ uncompress -f b
+#   b does not end in .gz, so uncompress skips it
+#   $ uncompress -f b.gz
+#   deletes 1 file (24 B): b.gz
+#   overwrites 1 file (4 B): b
+#   the new file holds what was in the old one
+#   $ uncompress nofile
+#   nofile does not exist
+
+_owl_uncompress() {
+  local un_=1 p; p=$(type -P uncompress)
+  [[ $p ]] && ! LC_ALL=C command grep -aq 'exec .*gzip.* -d' -- "$p" && { why="bashowl does not know this version of uncompress"; return; }
+  _owl_load gzip && _owl_gzip "$@"
+}
+END_OF_THIS_PART
 cat > "$1/unlink.bash" <<'END_OF_THIS_PART' || return
 # unlink: deletes one file
 # kind: 1
@@ -5880,6 +6414,922 @@ _owl_unlink() {
   elif _owl_load rm && _owl_mounts && _owl_mounted "$p"; then _owl_fails "$p is attached from somewhere else, so unlink cannot delete it"
   else flat=1; _owl_under "$p"; flat=; del+=("$p"); fi
 }
+END_OF_THIS_PART
+cat > "$1/unlzma.bash" <<'END_OF_THIS_PART' || return
+# unlzma: unpacks files that lzma made, and puts each in the place of the old one
+# kind: 1
+# options: -d, -k, -f, -c, -t, -q, -v, --keep, --force, --stdout
+# declined: --files, --single-stream
+# folder: echo a > a; echo b > b; lzma a; lzma -k b; echo c > c; xz c
+# examples:
+#   $ unlzma a.lzma
+#   deletes 1 file (25 B): a.lzma
+#   creates 1 file: a
+#   the new file holds what was in the old one
+#   $ unlzma -f b.lzma
+#   deletes 1 file (25 B): b.lzma
+#   overwrites 1 file (2 B): b
+#   the new file holds what was in the old one
+#   $ unlzma c.xz
+#   c.xz is not a file unlzma can unpack
+
+_owl_unlzma() { _owl_load xz && _owl_unlzma "$@"; }
+END_OF_THIS_PART
+cat > "$1/unxz.bash" <<'END_OF_THIS_PART' || return
+# unxz: unpacks files that xz made, and puts each in the place of the old one
+# kind: 1
+# options: -z, -d, -t, -l, -k, -f, -c, -S .x, -F xz, -C crc32, -0, -9, -e, -T 2, -q, -v, -Q, -h, -H, -V, --compress, --decompress,
+#     --uncompress, --test, --list, --keep, --force, --stdout, --to-stdout, --no-sparse, --suffix=.x, --format=auto, --check=sha256,
+#     --ignore-check, --block-size=1MiB, --block-list=1MiB, --memlimit-compress=90%, --memlimit-decompress=90%, --memlimit=90%, -M 90%,
+#     --memory=90%, --no-adjust, --threads=2, --flush-timeout=100, --extreme, --fast, --best, --lzma2=preset=1, --x86, --quiet,
+#     --verbose, --no-warn, --info-memory, --help, --long-help, --version
+# declined: --files, --files0, --files=names, --format=raw, --single-stream
+# folder: for x in a b c; do echo $x > $x; xz -T1 $x; done; echo new > b; head -c 20 a.xz > cut.xz; cp a.xz plain; cp a.xz 'my file.xz'; echo l > l; xz -T1 --format=lzma l; echo t > t.tar; xz -T1 t.tar; mv t.tar.xz t.txz; cp a.xz secret.xz; chmod 0 secret.xz
+# examples:
+#   $ unxz a.xz
+#   deletes 1 file (60 B): a.xz
+#   creates 1 file: a
+#   the new file holds what was in the old one
+#   $ unxz -k a.xz "my file.xz"
+#   creates 2 files: a  my file
+#   $ unxz b.xz
+#   b exists, so unxz leaves it alone
+#   $ unxz -f b.xz
+#   deletes 1 file (60 B): b.xz
+#   overwrites 1 file (4 B): b
+#   the new file holds what was in the old one
+#   $ unxz t.txz l.lzma
+#   deletes 2 files (85 B): t.txz  l.lzma
+#   creates 2 files: t.tar  l
+#   each new file holds what was in the old one
+#   $ unxz plain
+#   plain does not end in .xz, so unxz skips it
+#   $ unxz cut.xz
+#   cut.xz is not a file unxz can unpack
+#   $ unxz secret.xz
+#   you may not read secret.xz
+#   $ unxz a
+#   a does not exist
+#   $ unxz -c a.xz > b
+#   overwrites 1 file (4 B): b
+#   > empties the file first
+#   $ unxz -t a.xz
+
+_owl_unxz() { _owl_load xz && _owl_unxz "$@"; }
+END_OF_THIS_PART
+cat > "$1/unzip.bash" <<'END_OF_THIS_PART' || return
+# unzip: unpacks zip archives. Asks the real unzip with -Z what is in the archive
+# kind: 1
+# options: -o, -n, -u, -q, -qq, -v, -l, -t, -p, -c, -z, -j, -a, -aa, -b, -C, -D, -DD, -K, -X, -V, -f, -T, -Z, -h, -hh, -P x, -d new, --help
+# declined: -M, -B, -L, -LL, -U, -UU, -:, -^, -o-
+# folder: mkdir -p web/img old shut; echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; echo '<p>' > web/index.html; echo png > web/img/logo.png; touch -d 2020-01-01 a.log; zip -q a.zip a.log b.log; zip -qr web.zip web/img web; echo '<h1>' > web/index.html; echo new > a.log; rm b.log; cp a.zip 'my files.zip'; head -c 99 a.zip > cut.zip; echo 2 > c; zip -q -P x secret.zip c; rm c; chmod 555 shut; touch -d 2030-01-01 web/index.html; echo no > no.zip
+# examples:
+#   $ unzip -o a.zip
+#   overwrites 1 file (4 B): a.log
+#   creates 1 file: b.log
+#   $ unzip a.zip
+#   overwrites 1 file (4 B): a.log
+#   creates 1 file: b.log
+#   a.log exists, so unzip asks first
+#   $ unzip -n a
+#   creates 1 file: b.log
+#   a.log exists, so unzip leaves it alone
+#   $ unzip -u web.zip
+#   web/img/logo.png is as new or newer, so unzip leaves it alone
+#   $ unzip a.zip -d old
+#   creates 2 files: old/a.log  old/b.log
+#   $ unzip web.zip -d new
+#   creates 2 files and 3 folders: new  new/web  new/web/index.html  new/web/img  new/web/img/logo.png
+#   $ unzip -j web.zip -d old
+#   creates 2 files: old/index.html  old/logo.png
+#   $ unzip "my files.zip" b.log
+#   creates 1 file: b.log
+#   $ unzip -o web.zip "web/*" -x "*.png"
+#   overwrites 1 file (5 B): web/index.html
+#   $ unzip a.zip nofile
+#   nofile is not in a.zip
+#   $ unzip a.zip web.zip
+#   web.zip is not in a.zip
+#   unzip takes only one archive, and the other names for files in it
+#   $ unzip a.zip -d shut
+#   no preview: you may not change what is in shut
+#   $ unzip a.zip -d no/folder
+#   there is no folder no, so unzip will stop
+#   $ unzip cut.zip
+#   cut.zip is not an archive unzip can read
+#   $ unzip secret.zip
+#   no preview: some files in secret.zip need a password, and nobody knows yet if it will be right
+#   $ unzip nofile.zip
+#   nofile.zip does not exist
+#   $ unzip -l a.zip
+#   $ unzip -p a.zip a.log > new
+#   creates 1 file: new
+#   $ unzip -t a.zip
+#   $ unzip -Z a.zip
+#   $ yes | unzip a.zip
+#   no preview: a.log exists, and unzip takes what it reads as the answer
+#   $ unzip -Y a.zip
+#   unzip stops with an error: it does not know -Y
+
+_owl_unzip() {
+  _owl_load gzip && _owl_installed || return
+  local paged= pass_= tests= shows= w v i=0 all names=() skip=() given_= skipping= after= done_= dir= f= over_= fresh= newer= flat_= only= set_= opts=() plain err c= says=() nm=() ty=() dt=() locked=
+  local -A at=() real_=() new=() had=(); local order=() n q P K T asked=0 left_=0 bad_=0 j line rest
+  for w in UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT; do _owl_environment "$w" || return; [[ ${reply[0]} ]] && { why="unzip also takes options from $w here"; return; }; done
+  _owl_pack_all "$@" || return; all=("${reply[@]}"); args=()
+  [[ ${all[0]} == -Z* || ${all[0]} == --help ]] && { last=maybe; return; }                  # zipinfo, which only reads
+  while (( i < ${#all[@]} )); do                                            # options stand before the archive. After it come names, and only -x and -d
+    w=${all[i]}; [[ $w == -?* ]] || break; (( i++ )); w=${w:1}
+    while [[ $w ]]; do
+      v=${w:0:1} w=${w:1}
+      case $v in
+        o) over_=${over_:-o} ;; n) over_=n ;; u) newer=1 ;; f) fresh=1 ;; j) flat_=1 ;; [lvz]) only=$v ;; t) only=t tests=1 ;; [cp]) only=c shows=1 ;; C) opts+=(-C) ;; T) set_=1 ;;
+        [aqbDKXV]) ;; M) paged=1 ;; h) return ;;
+        d) [[ $given_ ]] && { _owl_fails "unzip stops with an error: it takes -d only once"; return; }; if [[ $w ]]; then dir=$w w=; else dir=${all[i++]}; fi; given_=1 ;;
+        P) [[ $pass_ ]] && { why="-P twice is not covered yet"; return; }; pass_=1; if [[ $w ]]; then w=; else (( i++ )); fi ;;
+        x) why="-x before the archive is not covered yet"; return ;;
+        [BLUOIW:^-]) why="-$v is not covered yet"; return ;;
+        *) _owl_fails "unzip stops with an error: it does not know -$v"; return ;;
+      esac
+    done
+  done
+  [[ $i -lt ${#all[@]} ]] || { [[ $only == v ]] || last=fail; return; }
+  f=${all[i++]}
+  while (( i < ${#all[@]} )); do
+    w=${all[i++]}
+    case $w in
+      -d*) if [[ ! $given_ ]]; then                                         # a second one is the name of a file in it
+          if [[ $w != -d ]]; then dir=${w:2}; elif (( i < ${#all[@]} )); then dir=${all[i++]}; else _owl_fails "unzip stops with an error: it needs a folder after -d"; return; fi
+          given_=1 after=${names[0]+1}${skipping:+1} done_=$skipping skipping=; continue
+        fi ;;
+      -x) [[ $done_ ]] && { why="a second -x is not covered yet"; return; }; [[ $skipping ]] || { skipping=1 after=; continue; } ;;
+    esac
+    [[ $after ]] && { why="unzip leaves out the names after -d here, and that is not covered yet"; return; }
+    case $w in *) [[ $w == -* ]] && w="[-]${w:1}"; if [[ $skipping ]]; then skip+=("$w"); else names+=("$w"); fi ;;
+    esac
+  done
+  [[ $given_ && ! $dir ]] && { why="an empty word after -d is not covered yet"; return; }
+  if [[ ! -e $f ]]; then
+    if [[ -e $f.zip ]]; then f+=.zip; elif [[ -e $f.ZIP ]]; then f+=.ZIP
+    elif [[ $f == *[*?[]* ]] && compgen -G "$f" >/dev/null; then why="a pattern for the archive itself is not covered yet"; return
+    else _owl_missing "$f"; return; fi
+  fi
+  args=("$f")
+  [[ $fresh && $over_ == n || $tests && $shows || $newer$fresh && $tests$shows ]] && { _owl_fails "unzip stops with an error: these options do not go together"; return; }
+  if [[ -d $f ]]; then _owl_fails "$f is a folder, not an archive"; return; fi
+  [[ -f $f ]] || { why="$f is not a plain file, so what is in it is only known once it runs"; return; }
+  if [[ ! -r $f ]]; then if [[ $root ]]; then why="you may not read $f, so I cannot look inside"; else _owl_fails "you may not read $f"; fi; return; fi
+  if [[ $set_ ]]; then
+    (( ${#names[@]} + ${#skip[@]} )) && { why="-T with names is not covered yet"; return; }
+    timeout -s KILL .2 unzip -Z -h "${f/#-/./-}" &>/dev/null </dev/null || { _owl_fails "$f is not an archive unzip can read"; return; }
+    [[ $only ]] && { _owl_unzip_whole -t || { why="$f may be damaged, and then -T does nothing"; return; }; }
+    chg+=("$f") what='the time of'; note+=("-T gives the archive the time of the newest file in it$([[ $only ]] || echo ', and unpacks nothing')"); needs=owner; return; fi
+  [[ $paged && ! $only ]] && { why="with -M it stops after each screen, and a q ends it there"; return; }
+  if [[ $only ]]; then
+    last=unknown; [[ $sep == @('&&'|'||') ]] && { _owl_unzip_whole -t; case $?${names[0]+.}${skip[0]+.} in 0) last=ok ;; 124* | 137*) ;; *) last=maybe ;; esac; }; return
+  fi
+  local read_=; _owl_unzip_list; [[ $why || $last == fail && ${#nm[@]} -eq 0 && ( ! $given_ || ! $read_ ) ]] && return
+  if [[ $given_ ]]; then
+    c=${dir%"${dir##*[!/]}"}; c=${c:-/}
+    if [[ -d $c ]]; then [[ -x $c ]] || { why="you may not look inside $c"; return; }
+    elif [[ $fresh ]]; then why="$c is not there, and with -f unzip then works in this folder"; return
+    elif [[ -e $c || -L $c ]]; then _owl_fails "$c is not a folder, so unzip will stop"; return
+    elif [[ $c == */* && ! -d ${c%/*}/ ]]; then _owl_fails "there is no folder ${c%/*}, so unzip will stop"; return
+    else make+=("$c"); kind[$c]=d; fi
+    [[ $c == / ]] || c+=/
+  fi
+  (( ${#nm[@]} )) || { needs=folder; return; }
+  _owl_unzip_whole -t; case $? in
+    0) ;; 124 | 137) note+=("only right if $f is not damaged: that takes too long to check") ;;
+    *) why="$f may be damaged: unzip -t finds an error in it"; return ;; esac
+  at=([/]=$c) real_=([/]=$(realpath -m -- "${c:-.}")); real_[/]=${real_[/]%/}
+  [[ $newer$fresh ]] && { _owl_unzip_times || return; }
+  for j in "${!nm[@]}"; do _owl_unzip_put "${nm[j]}" "${ty[j]}"; [[ $why ]] && return; done
+  for q in "${order[@]}"; do if [[ ${had[$q]} ]]; then over+=("$q"); swap[$q]=1; else make+=("$q"); [[ ${new[$q]} == d ]] && kind[$q]=d; [[ ${new[$q]} == l ]] && kind[$q]=l; fi; done
+  needs=folder args+=("${make[@]:n[2]}" "${over[@]:n[1]}")
+}
+_owl_unzip_whole() { timeout -s KILL .2 unzip "$@" -qq -- "${f/#-/./-}" &>/dev/null </dev/null; }
+_owl_unzip_list() { # what is in it, into nm, ty and dt. The real unzip knows which names fit a pattern
+  local m v h s x z code l=() e=0
+  [[ ${f##*/} == *[*?[\\]* ]] && { why="an archive with * ? [ or \\ in its name is not covered yet"; return; }
+  while IFS= read -r line; do
+    case $line in
+      '='*) code=${line#=} ;;
+      "caution: excluded"*) w=${line##*not matched:  }; w=${w/#\[-\]/-}; says+=("$w is not in $f") ;;
+      "caution: "*"filename not matched:  "*) w=${line##*not matched:  }; w=${w/#\[-\]/-}; says+=("$w is not in $f"); last=fail; [[ $w == *.zip && -e $w ]] && says+=("unzip takes only one archive, and the other names for files in it") ;;
+      [-dl?bcps][-r][-w]* | [-dl?bcps]?[-w]*" "*.*" "*)
+        read -r m v h s x z rest <<< "$line"                                # mode, version, system, size, kind of text, method, then the time and the name
+        line=${line#*" $z "}; w=${line%% *} q=${line#"$w "}
+        (( ${#nm[@]} >= 1000 || ${#nm[@]} >= BASHOWL_LIMIT )) && { more=1 last=unknown; break; }
+        [[ $w =~ ^[0-9]{8}\.[0-9]{6}$ && $q ]] || { why="the list of $f could not be read"; return; }
+        [[ $x == [A-Z]* ]] && locked=1
+        [[ $q == *['^\\?']* || $q == *\;+([0-9]) || $q == /* || /$q/ == */@(.|..)/* || $q == *//* ]] && { why="$f has unusual names in it"; return; }
+        case $m in l*) m=l ;; d*) m=d; [[ $q == */ ]] || { why="$f has unusual names in it"; return; } ;; [-?]*) m=f ;; *) why="$f has something else than files in it"; return ;; esac
+        [[ $q == */ ]] && m=d q=${q%/}
+        nm+=("$q") ty+=("$m") dt+=("$w") ;;
+      *"cannot find"* | *"End-of-central-directory signature not found"* | *"zipfile corrupt"* | *"error ["*) e=1 ;;
+      Empty\ zipfile*) _owl_fails "there is nothing in $f"; return ;;
+      "Archive: "* | "Zip file size"* | [0-9]*" file"*) ;;
+      "") ;;
+      *warning* | *error*) e=1 ;;
+    esac
+  done < <(LC_MESSAGES=C unzip -Z -s -T -h "${opts[@]}" "$f" "${names[@]}" ${skip[0]+-x "${skip[@]}"} 2>&1 </dev/null; printf '\n=%s\n' "$?")
+  (( e )) && { if (( ${#nm[@]} )); then why="$f may be damaged"; else _owl_fails "$f is not an archive unzip can read"; fi; return; }
+  [[ $locked ]] && { why="some files in $f need a password, and nobody knows yet if it will be right"; return; }
+  read_=1 note+=("${says[@]:0:2}"); (( ${#nm[@]} )) || { [[ $last == fail ]] || _owl_fails "there is nothing to unpack in $f"; }
+}
+_owl_unzip_times() { # seconds since 1970 for every file in the list, into dt
+  local l=() w
+  for w in "${dt[@]}"; do l+=("${w:0:4}-${w:4:2}-${w:6:2} ${w:9:2}:${w:11:2}:${w:13:2}"); done
+  readarray -t dt < <(printf '%s\n' "${l[@]}" | date -f - +%s 2>/dev/null)
+  (( ${#dt[@]} == ${#l[@]} )) || { why="the times in $f could not be read"; return 1; }
+}
+_owl_unzip_in() { # folder in the archive : P becomes its place, with a / at the end. What is missing is made. Fails when nothing can go there
+  P=${at[/$1]} K=${real_[/$1]}; [[ $P != '!' ]] || return; [[ $1 && ! ${at[/$1]+x} ]] || return 0
+  local b=${1##*/} up=; [[ $1 == */* ]] && up=${1%/*}
+  _owl_unzip_in "$up" || { at[/$1]='!'; return 1; }
+  b=$P$b
+  if [[ ${new[$b]} ]]; then
+    [[ ${new[$b]} == l ]] && { why="$f makes the link $b and then puts files behind it"; return 1; }
+    [[ ${new[$b]} == d ]] || { at[/$1]='!'; return 1; }; K+=/${1##*/}
+  elif [[ -d $b ]]; then
+    if [[ -L $b ]]; then K=$(realpath -- "$b"); for up in "${real_[@]}"; do [[ $up == "$K" ]] && { why="$f puts files into $b and also where that link leads"; return 1; }; done; else K+=/${1##*/}; fi
+  elif [[ -e $b || -L $b ]]; then at[/$1]='!'; return 1
+  elif [[ $fresh ]]; then at[/$1]='!'; return 2
+  else new[$b]=d; order+=("$b"); K+=/${1##*/}; fi
+  P=$b/ at[/$1]=$P real_[/$1]=$K
+}
+_owl_unzip_put() { # name type : one name from the list. j is its number
+  local n=$1 t=$2 d= q s
+  if [[ $flat_ ]]; then [[ $t == d ]] && return; n=${n##*/}; elif [[ $t == d ]]; then d=$n; elif [[ $n == */* ]]; then d=${n%/*}; fi
+  if ! _owl_unzip_in "$d"; then
+    [[ $why || $fresh && ! -e $c$d && ! -L $c$d ]] || { (( bad_++ )) || _owl_fails "$c$d is not a folder, so nothing can go into it"; last=fail; }; return
+  fi
+  [[ $t == d ]] && return
+  q=$P${n##*/}
+  if [[ ${new[$q]} ]]; then
+    [[ ${new[$q]} == d || $newer$fresh ]] && { why="$f has $n twice"; return; }
+    [[ $over_ == n ]] && return
+    [[ $over_ ]] || _owl_unzip_asks "$q" || return
+    [[ ${new[$q]} == "$t" ]] || new[$q]=$t; return
+  fi
+  if [[ -d $q && ! -L $q ]]; then why="$q is a folder, and $f has a file with that name"; return; fi
+  if [[ ! -e $q && ! -L $q ]]; then [[ $fresh ]] && return; new[$q]=$t; order+=("$q"); return; fi
+  if [[ $newer$fresh && ! -L $q ]]; then
+    s=$(stat -c %Y -- "$q")
+    (( dt[j] - s == 1 && s % 2 )) && { why="$q and the one in $f are almost equally old"; return; }
+    (( s >= dt[j] )) && { (( left_++ )) || note+=("$q is as new or newer, so unzip leaves it alone"); return; }
+  fi
+  [[ $over_ == n ]] && { (( left_++ )) || note+=("$q exists, so unzip leaves it alone"); return; }
+  [[ $over_ ]] || _owl_unzip_asks "$q" || return
+  new[$q]=$t had[$q]=1; order+=("$q")
+}
+_owl_unzip_asks() { # name : it is there already
+  [[ $stdin ]] && { why="$1 exists, and unzip takes what it reads as the answer"; return 1; }
+  (( asked++ )) || note+=("$1 exists, so unzip asks first"); last=maybe
+}
+END_OF_THIS_PART
+cat > "$1/unzstd.bash" <<'END_OF_THIS_PART' || return
+# unzstd: unpacks files that zstd made. It keeps the old file, unless you add --rm
+# kind: 1
+# options: -z, -d, -t, -l, -k, -f, -c, -q, -v, -n, -C, -r, -T2, -T0, -M128, -B1000, -19, -1, -h, -H, -V, -o new, --compress, --decompress,
+#     --uncompress, --test, --list, --keep, --force, --stdout, --quiet, --verbose, --rm, --ultra, --long, --long=27, --fast, --fast=3,
+#     --adapt, --check, --no-check, --sparse, --no-sparse, --no-progress, --progress, --content-size, --no-content-size, --single-thread,
+#     --threads=2, --threads 2, --memory=128MB, --memlimit=128MB, --memlimit-decompress=128MB, --rsyncable, --size-hint=9,
+#     --stream-size=9, --compress-literals, --no-compress-literals, --no-dictID, --zstd=strategy=3, --format=zstd,
+#     --output-dir-flat old, --output-dir-flat=old, --priority=rt, --auto-threads=logical, --pass-through, --asyncio, --no-asyncio, -b1, -p,
+#     --jobsize=1M, --block-size=1M, --target-compressed-block-size=2000, --row-match-finder, --no-row-match-finder, --help, --version
+# declined: --train, --train-cover, --train-fastcover, --train-legacy, --patch-from=a.log, --patch-apply=a.log, --filelist=names,
+#     --trace=x, --output-dir-mirror=old, --output-dir-flat=new, --exclude-compressed, --rm -c
+# folder: mkdir old; for x in a b c; do echo $x > $x; zstd -q --rm $x; done; echo new > b; head -c 9 a.zst > cut.zst; cp a.zst plain; cp a.zst 'my file.zst'; echo t > t.tar; zstd -q --rm t.tar; mv t.tar.zst t.tzst; cp a.zst secret.zst; chmod 0 secret.zst; echo g > g; gzip g; ln -s a.zst link.zst
+# examples:
+#   $ unzstd a.zst
+#   creates 1 file: a
+#   $ unzstd --rm a.zst "my file.zst"
+#   deletes 2 files (30 B): a.zst  my file.zst
+#   creates 2 files: a  my file
+#   each new file holds what was in the old one
+#   $ unzstd b.zst
+#   overwrites 1 file (4 B): b
+#   b exists, so unzstd asks first
+#   $ unzstd -f b.zst
+#   overwrites 1 file (4 B): b
+#   $ unzstd t.tzst
+#   creates 1 file: t.tar
+#   $ unzstd a.zst -o old/new
+#   creates 1 file: old/new
+#   $ unzstd plain
+#   plain does not end in .zst, so unzstd skips it
+#   $ unzstd cut.zst
+#   cut.zst is not a file unzstd can unpack
+#   $ unzstd -f cut.zst b.zst
+#   no preview: one of these files is damaged or something else, and unzstd may stop there
+#   $ unzstd link.zst
+#   link.zst is a link, and unzstd skips those without -f
+#   $ unzstd secret.zst
+#   you may not read secret.zst
+#   $ unzstd a
+#   a does not exist
+#   $ cat a.zst | unzstd -o new
+#   no preview: what unzstd unpacks comes from somewhere else, so it is only known once it runs
+#   $ unzstd -c a.zst > b
+#   overwrites 1 file (4 B): b
+#   > empties the file first
+#   $ unzstd -t a.zst
+
+_owl_unzstd() { _owl_load zstd && _owl_unzstd "$@"; }
+END_OF_THIS_PART
+cat > "$1/xz.bash" <<'END_OF_THIS_PART' || return
+# xz: compresses files, and puts each new file in the place of the old one
+# kind: 1
+# options: -z, -d, -t, -l, -k, -f, -c, -S .x, -F xz, -C crc32, -0, -9, -e, -T 2, -q, -v, -Q, -h, -H, -V, --compress, --decompress,
+#     --uncompress, --test, --list, --keep, --force, --stdout, --to-stdout, --no-sparse, --suffix=.x, --format=auto, --check=sha256,
+#     --ignore-check, --block-size=1MiB, --block-list=1MiB, --memlimit-compress=90%, --memlimit-decompress=90%, --memlimit=90%, -M 90%,
+#     --memory=90%, --no-adjust, --threads=2, --flush-timeout=100, --extreme, --fast, --best, --lzma2=preset=1, --x86, --quiet,
+#     --verbose, --no-warn, --info-memory, --help, --long-help, --version
+# declined: --files, --files0, --files=names, --format=raw, --single-stream
+# folder: mkdir -p old; echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; echo 1 > 'my file'; echo old > c.log; xz -T1 -k c.log; echo new > c.log; ln -s a.log link; echo 5 > hard; ln hard hard2; echo nothing > broken.xz; echo 7 > secret; chmod 0 secret; echo 8 > web.tar; xz -T1 web.tar; mv web.tar.xz web.txz
+# examples:
+#   $ xz a.log
+#   deletes 1 file (10 B): a.log
+#   creates 1 file: a.log.xz
+#   the new file holds what was in the old one
+#   $ xz -9ek a.log "my file"
+#   creates 2 files: a.log.xz  my file.xz
+#   $ xz c.log
+#   c.log.xz exists, so xz leaves it alone
+#   $ xz -f c.log
+#   deletes 1 file (4 B): c.log
+#   overwrites 1 file (60 B): c.log.xz
+#   the new file holds what was in the old one
+#   $ xz -d web.txz
+#   deletes 1 file (60 B): web.txz
+#   creates 1 file: web.tar
+#   the new file holds what was in the old one
+#   $ xz --format=lzma a.log
+#   deletes 1 file (10 B): a.log
+#   creates 1 file: a.log.lzma
+#   the new file holds what was in the old one
+#   $ xz -d broken.xz
+#   broken.xz is not a file xz can unpack
+#   $ xz c.log.xz
+#   c.log.xz already ends in .xz, so xz skips it
+#   $ xz old
+#   old is a folder, so xz skips it
+#   $ xz link
+#   link is a link, and xz skips those without -f
+#   $ xz hard
+#   hard has a second name, and xz skips such files without -f
+#   $ xz secret nofile
+#   you may not read secret
+#   nofile does not exist
+#   $ xz --threads=many a.log
+#   xz stops with an error: --threads=many is not possible here
+#   $ xz -T0 -c a.log > new
+#   creates 1 file: new
+#   $ xz -l c.log.xz
+#   $ xz -t c.log.xz
+
+_owl_unxz() { local un_=1; _owl_xz "$@"; }
+_owl_lzma() { local kind_=lzma; _owl_xz "$@"; }
+_owl_unlzma() { local un_=1 kind_=lzma; _owl_xz "$@"; }
+_owl_xz() {
+  _owl_load gzip && _owl_installed || return
+  local w un=$un_ only= force= keep= recurse= quiet= single= form=${kind_:-auto} suffix= pass=() odd= follow= ends out T e i p k file sound
+  local o= look=() order=() deep=() keys=(); local -A now=() had=() hard=() path=()
+  if [[ $kind_ ]] && ! [[ $(realpath -- "$(type -P "$cmd")") == */xz ]]; then why="bashowl does not know this version of $cmd"; return; fi
+  for w in XZ_DEFAULTS XZ_OPT; do
+    _owl_environment "$w" || return
+    [[ ${reply[0]} =~ ^[[:space:]]*((-[0-9evq]+|-T[0-9]+|--threads=[0-9]+|--(fast|best|extreme|quiet|verbose))[[:space:]]*)*$ ]] || { why="xz also takes options from $w here"; return; }
+  done
+  _owl_getopt 'z/compress d/decompress /uncompress t/test l/list k/keep f/force c/stdout /to-stdout /single-stream /no-sparse S:/suffix: /files:: /files0:: F:/format:
+    C:/check: /ignore-check /block-size: /block-list: /memlimit-compress: /memlimit-decompress: /memlimit-mt-decompress: M:/memlimit: /memory: /no-adjust T:/threads: /no-sync
+    /flush-timeout: e/extreme 0123456789/best /fast /lzma1:: /lzma2:: /x86:: /arm:: /armthumb:: /arm64:: /powerpc:: /ia64:: /sparc:: /riscv:: /delta:: /filters: /filters1:
+    /filters2: /filters3: /filters4: /filters5: /filters6: /filters7: /filters8: /filters9: /filters-help q/quiet v/verbose Q/no-warn /robot /info-memory h/help H/long-help V/version' "$@" || { _owl_pack_order "$@"; return; }
+  for w in "${flags[@]}"; do
+    case $w in
+      --compress) un= only=${only#[tl]} ;; --decompress | --uncompress) un=1 only=${only#[tl]} ;; --test) un=1 only=t ;; --list) un=1 only=l ;;
+      --stdout | --to-stdout) single+=c ;; --keep) keep=1 ;; --force) force=1 ;; --no-warn) quiet=1 ;; --single-stream) single+=s ;;
+      --suffix=*) suffix=${w#*=}; [[ ! $suffix || $suffix == */* ]] && { _owl_fails "$cmd stops with an error: a suffix cannot be ${suffix:-empty}"; return; } ;;
+      --files*) why="$cmd reads names from ${w#*=} here, and that is not covered yet"; return ;;
+      --format=*) form=${w#*=}; [[ $form == alone ]] && form=lzma; [[ $form == raw ]] && { why="--format=raw is not covered yet"; return; }; pass+=("$w") odd=1 ;;
+      --long-help | --filters-help | --info-memory | --help | --version) break ;;
+      --best | --fast | --extreme | --quiet | --verbose) ;;
+      *) pass+=("$w") odd=1 ;;
+    esac
+  done
+  if [[ $odd ]] && ! _owl_xz_knows; then return; fi
+  [[ $w == --@(long-help|filters-help|info-memory|help|version) ]] && { args=(); return; }
+  if [[ ! $only && $single == *c* ]]; then only=c; elif [[ ! $only && $single == *s* ]]; then why="not every xz does the same with --single-stream here"; return; fi
+  (( ${#args[@]} )) || args=(-)
+  if [[ $only ]]; then _owl_pack_reads "$cmd" "${pass[@]}"; return; fi
+  _owl_pack_start || return
+  [[ $form == auto && ! $un ]] && form=xz
+  case $form in xz) ends='.xz .txz' ;; lzma) ends='.lzma .tlz' ;; esac; [[ $un ]] && ends='.xz .txz .lzma .tlz .lz'
+  follow=$force$keep
+  if [[ $keep && ! $force ]]; then
+    for p in "${args[@]}"; do [[ -L $p || ${hard[$p]} || -u $p || -g $p || -k $p ]] && { w=$(command xz --version 2>/dev/null); [[ $w == *' 5.2.'[0-5]* ]] && { why="with -k, some builds of this old xz skip files such as $p"; return; }; break; }; done
+  fi
+  for (( i = 0; i < ${#args[@]}; i++ )); do
+    p=${args[i]} k=${keys[i]} e=
+    _owl_pack_is "$p" "$k"
+    _owl_pack_source "$follow" || { [[ $why ]] && return; continue; }
+    if [[ ! $follow ]]; then
+      if [[ -u $p || -g $p ]]; then _owl_fails "$p runs with the rights of its owner or group, and $cmd skips such files without -f"; continue; fi
+      _owl_pack_plain || continue
+    fi
+    for w in $ends; do [[ ${p##*/} == ?*"$w" ]] && { e=$w; break; }; done
+    [[ ! $e && $suffix && ${p##*/} == ?*"$suffix" ]] && e=$suffix
+    [[ $e == .lz && $suffix != .lz ]] && { w=$(command xz --long-help 2>/dev/null); [[ $w == *lzip* ]] || e=; }
+    if [[ $un ]]; then
+      [[ $e ]] || { _owl_fails "$p does not end in .xz, so $cmd skips it"; continue; }
+      out=${p%"$e"}; [[ $e == .t[xl]z && $e != "$suffix" ]] && out+=.tar
+    else
+      [[ $e ]] && { _owl_fails "$p already ends in $e, so $cmd skips it"; continue; }
+      out=$p${suffix:-.$form}
+    fi
+    _owl_pack_is "$out" "${k%/*}/${out##*/}"
+    if [[ $T && $T != new && ! $force ]]; then _owl_fails "$out exists, so $cmd leaves it alone"; continue
+    elif [[ $T == d ]]; then _owl_fails "$out is a folder, so $cmd leaves $p"; continue; fi
+    _owl_pack_put || return
+  done
+  _owl_pack_end "$cmd" -t "${pass[@]}"
+  [[ $quiet && $last == fail ]] && last=maybe
+}
+_owl_xz_knows() { # lets the real one read these options, with nothing to do. Most take a value, and not every version knows all of them
+  local w run=(-zc); [[ $un ]] && run=(--info-memory)
+  XZ_OPT='' XZ_DEFAULTS='' timeout -s KILL .3 "$cmd" "${pass[@]}" "${run[@]}" &>/dev/null </dev/null && return
+  for w in "${pass[@]}"; do XZ_OPT='' XZ_DEFAULTS='' timeout -s KILL .3 "$cmd" "$w" "${run[@]}" &>/dev/null </dev/null || { _owl_fails "$cmd stops with an error: $w is not possible here"; return 1; }; done
+  _owl_fails "$cmd stops with an error: these options do not go together"; return 1
+}
+END_OF_THIS_PART
+cat > "$1/zip.bash" <<'END_OF_THIS_PART' || return
+# zip: packs files into an archive, or adds them to one. Asks the real zip with -sf which files it would take
+# kind: 1
+# options: -0, -9, -b old, -db, -dc, -dd, -dg, -ds 1m, -du, -dv, -D, -e, -fd, -fz, -fz-, -g, -j, -k, -l, -ll, -MM, -n .png, -nw, -p, -P x,
+#     -q, -r, -RE, -s 0, -sb, -sc, -sd, -sf, -so, -sv, -t 2001-01-01, -tt 2099-01-01, -T, -u, -UN=warn, -v, -ws, -X, -X-, -y, -Z store, -O new,
+#     -h, -h2, -L, -?, --quiet, --recurse-paths, --junk-paths, --symlinks, --update, --output-file=new, --help
+# declined: -A, -c, -DF, -F, -FF, -FI, -FS, -J, -lf log, -o, -s 1m, -sp, -TT ./x.sh, -U, -z, -@
+# folder: mkdir -p web/img old; echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; echo '<p>' > web/index.html; echo png > web/img/logo.png; zip -q old.zip a.log; zip -q full.zip a.log b.log; cp full.zip two.zip; ln two.zip same.zip; echo 7 > secret; chmod 0 secret; echo no > no.zip; echo 1 > 'my file'
+# examples:
+#   $ zip new a.log b.log
+#   creates 1 file: new.zip
+#   $ zip -r web.zip web
+#   creates 1 file: web.zip
+#   $ zip old.zip b.log
+#   changes what is in 1 file (170 B): old.zip
+#   $ zip -u old a.log
+#   zip has nothing to do here
+#   $ zip -d full b.log
+#   changes what is in 1 file (319 B): full.zip
+#   takes out of it: b.log
+#   $ zip -d full.zip nofile
+#   nofile is not in full.zip
+#   zip has nothing to do here
+#   $ zip -rm web web
+#   deletes 2 files and 2 folders (8 B): web/index.html  web/img/logo.png  web/img  web
+#   creates 1 file: web.zip
+#   the archive holds what was in the old files
+#   $ zip -m new a.log "my file" nofile
+#   deletes 2 files (12 B): a.log  my file
+#   creates 1 file: new.zip
+#   nofile does not exist
+#   the archive holds what was in the old files
+#   $ zip -rm new web -x "*.png"
+#   deletes 1 file (4 B): web/index.html
+#   creates 1 file: new.zip
+#   the archive holds what was in the old files
+#   $ zip full --out copy
+#   creates 1 file: copy.zip
+#   $ zip full.zip a.log -O old.zip
+#   overwrites 1 file (170 B): old.zip
+#   $ zip new nofile
+#   nofile does not exist
+#   zip has nothing to do here
+#   $ zip no/x a.log
+#   there is no folder no, so zip cannot write no/x.zip
+#   $ zip no.zip a.log
+#   zip stops with an error: Zip file structure invalid (no.zip)
+#   $ zip -m new secret
+#   no preview: you may not read secret, and zip then leaves some files where they are
+#   $ zip -r - web > x.zip
+#   creates 1 file: x.zip
+#   $ cat a.log | zip new -
+#   creates 1 file: new.zip
+#   $ find . | zip new -@
+#   no preview: zip reads names from its input here, and those are only known once it runs
+#   $ zip -Y new a.log
+#   zip stops with an error: it does not know -Y
+
+# Every option of zip 3.0: its letters, its long name, and then r for a word that follows, l for several, and n when a dash after it means no
+_owl_zip_all='0/store 1/compress-1 2/compress-2 3/compress-3 4/compress-4 5/compress-5 6/compress-6 7/compress-7 8/compress-8 9/compress-9 A/adjust-sfx b/temp-path/r
+c/entry-comments d/delete db/display-bytes/n dc/display-counts/n dd/display-dots/n dg/display-globaldots/n ds/dot-size/r du/display-usize/n dv/display-volume/n D/no-dir-entries
+DF/difference-archive e/encrypt F/fix FF/fixfix FI/fifo/n FS/filesync f/freshen fd/force-descriptors fz/force-zip64/n g/grow h/help H/help ?/help h2/more-help i/include/l j/junk-paths
+J/junk-sfx k/DOS-names l/to-crlf ll/from-crlf lf/logfile-path/r la/log-append/n li/log-info/n L/license m/move mm/- MM/must-match n/suffixes/r nw/no-wild o/latest-time O/output-file/r
+p/paths P/password/r q/quiet r/recurse-paths R/recurse-patterns RE/regex s/split-size/r sp/split-pause sv/split-verbose sb/split-bell sc/show-command sd/show-debug sf/show-files/n
+so/show-options su/show-unicode/n sU/show-just-unicode/n t/from-date/r tt/before-date/r T/test TT/unzip-command/r u/update U/copy-entries UN/unicode/r v/verbose -/version
+ws/wild-stop-dirs x/exclude/l X/strip-extra/n y/symlinks z/archive-comment Z/compression-method/r @/names-stdin'
+
+_owl_zip() {
+  _owl_load gzip && _owl_installed || return
+  local w v o e i=0 all pass=() names=() plain= gone= del_= fresh= grow= deep= flat_= test_= out= show= ask= dated= temp= whole= pass_= short= f to nm=() total=0 action= says=() err= N=
+  for w in ZIPOPT ZIP; do _owl_environment "$w" || return; [[ ${reply[0]} ]] && { why="zip also takes options from $w here"; return; }; done
+  _owl_pack_all "$@" || return; all=("${reply[@]}"); args=()
+  (( ${#all[@]} )) || { [[ $stdin ]] && last=unknown; return; }
+  [[ ${#all[@]} -eq 1 && ${all[0]} == -v ]] && return
+  while (( i < ${#all[@]} )); do                                            # zip takes options anywhere before a --
+    w=${all[i++]}
+    if [[ $plain || $w != -?* ]]; then names+=("$w"); continue; fi
+    if [[ $w == -- ]]; then
+      (( ${#names[@]} )) || { _owl_fails "zip stops with an error: -- cannot stand before the name of the archive"; return; }; plain=1; continue
+    fi
+    if [[ $w == --* ]]; then
+      v=; [[ $w == *=* ]] && v==${w#*=}; w=${w%%=*}; N=; [[ $w == *- ]] && N=- w=${w%-}; e=
+      for o in $_owl_zip_all; do o=${o#*/}; [[ ${o%%/*} == "${w#--}" ]] && { e=$o; break; }; [[ $o == "${w#--}"* && $e != "$o" ]] && e=${e:+!}$o; done
+      [[ $e && $e != '!'* ]] || { _owl_fails "zip stops with an error: it does not know $w"; return; }
+      _owl_zip_takes "${e%%/*}" "${e#*/}" || return
+    else
+      w=${w#-}
+      while [[ $w ]]; do
+        e= N=; for o in $_owl_zip_all; do [[ ${w:0:2} == "${o%%/*}" ]] && { e=$o; break; }; [[ ${w:0:1} == "${o%%/*}" ]] && e=$o; done
+        [[ $e && $e != -* ]] || { _owl_fails "zip stops with an error: it does not know -${w:0:1}"; return; }
+        v=${e%%/*} w=${w:${#v}} e=${e#*/}; v=
+        [[ $w == -* ]] && N=- w=${w:1}
+        if [[ $e == */[rl] ]]; then [[ $N ]] && w=-$w N=; [[ $w ]] && v==${w#=} w=; fi
+        _owl_zip_takes "${e%%/*}" "${e#*/}" || return
+      done
+    fi
+  done
+  [[ $show == c ]] && { _owl_fails "zip only shows what it was given with -sc, and ends with an error"; return; }
+  [[ $show && $gone ]] && { why="even with -sf, -m deletes the files that are the same in the archive"; return; }
+  [[ $show ]] && { last=maybe; return; }
+  (( ${#names[@]} )) || names=(-)
+  f=${names[0]} names=("${names[@]:1}")
+  if [[ $f == - ]]; then
+    [[ $action$grow$whole ]] && { _owl_fails "zip stops with an error: it cannot do that with an archive that goes somewhere else"; return; }
+    [[ $gone ]] && { why="-m with an archive that goes somewhere else is not covered yet"; return; }; [[ $out ]] && why="--out without an archive is not covered yet"
+    [[ $why ]] && return; last=maybe; [[ $ask ]] && note+=("it will ask for a password first")
+    if [[ $sep == @('&&'|'||') && $redir && ! $ask && ${#names[@]} -gt 0 && " ${names[*]} " != *" - "* ]]; then
+      _owl_zip_list || return; note+=("${says[@]:0:2}")
+      if (( total )); then last=ok; _owl_zip_read || return; else _owl_fails "zip has nothing to do here"; fi
+    fi
+    args=("${names[@]}"); return
+  fi
+  [[ $f ]] || { why="an empty name for the archive is not covered yet"; return; }
+  [[ ${f##*/} == *.* ]] || f+=.zip
+  to=${out:-$f}; [[ ${to##*/} == *.* ]] || to+=.zip
+  if [[ ( $action == -f || $action == -u ) && ${#names[@]} -eq 0 && -e $f ]]; then
+    [[ $flat_ || $short ]] && { why="$action with ${flat_:-$short} and no names is not covered yet"; return; }
+    # then it looks for all the files it has already
+    local kept=("${pass[@]}"); pass=(); _owl_zip_list || return; pass=("${kept[@]}")
+    (( ${#nm[@]} == total && total <= 1500 )) || { why="there are too many files in $f"; return; }
+    for w in "${nm[@]}"; do [[ $w == *[][*?\\]* ]] && { why="$f has unusual names in it"; return; }; [[ -e $w && ! -d $w ]] && names+=("$w"); done; nm=() total=0
+    (( ${#names[@]} )) || { _owl_fails "zip has nothing to do here"; return; }
+  fi
+  (( ${#names[@]} )) || [[ $out ]] || {
+    if [[ $test_ ]]; then last=maybe; args=("$f"); else _owl_fails "zip has nothing to do here"; fi; return
+  }
+  [[ $action == *[uf]* && $gone ]] && { why="with -m, $action also deletes files that are the same in the archive, and that is not covered yet"; return; }
+  [[ $gone && ( $dated || $flat_ ) ]] && { why="-m with ${flat_:-$dated} is not covered yet"; return; }
+  [[ -L $to && ! -e $to ]] && { why="$to is a broken link"; return; }
+  [[ $whole && ( $grow || $del_ ) ]] && { _owl_fails "zip stops with an error: -s does not go together with -d or -g"; return; }
+  [[ $whole && ! $out && -e $f ]] && { _owl_fails "with -s, zip cannot change an archive that is there; it needs --out"; return; }
+  [[ $test_ && $del_ ]] && { why="with -T, zip changes nothing when -d would leave the archive empty, and that is not covered yet"; return; }
+  [[ $test_ && $pass_ ]] && { why="zip itself can crash when -T meets a password, and then it leaves a stray file"; return; }
+  if (( ! ${#names[@]} )); then                                             # then --out only makes a copy
+    gone=; [[ $dated ]] && { why="--out without names and with $dated is not covered yet"; return; }
+  fi
+  [[ $whole && $to != *.zip ]] && { why="-s with a name that doesn't end in .zip is not covered yet"; return; }
+  _owl_zip_list || { [[ $ask && ! $why ]] && why="zip may ask for a password before it stops: ${note[-1]}"; return; }
+  (( ${#says[@]} )) && note+=("${says[@]:0:2}")
+  if (( ! total )); then
+    [[ " ${pass[*]}" == *" --include="* && ! -e $f ]] && { why="no file fits -i, and zip may then make an empty archive"; return; }
+    [[ $test_ && -e $f ]] && { last=maybe note+=("zip only tests $f here"); return; }
+    [[ $ask ]] && { why="zip has nothing to do here, but it may ask for a password first"; return; }
+    _owl_fails "zip has nothing to do here"; return
+  fi
+  [[ $ask && ( -d $to || $to == */* && ! -d ${to%/*}/ ) ]] && { why="zip cannot write $to, but it may ask for a password first"; return; }
+  v=.; [[ $to == */* ]] && v=${to%/*} && v=${v:-/}
+  if [[ -d $to ]]; then _owl_fails "$to is a folder, so zip cannot write to it"; return
+  elif [[ ! -d $v ]]; then _owl_fails "there is no folder $v, so zip cannot write $to"; return
+  elif [[ -e $to && ! -f $to ]]; then why="$to is not a plain file"; return
+  elif [[ ! $root && -e $to && ! -w $to ]]; then _owl_fails "you may not change $to, so zip will stop"; return
+  elif [[ ! $root && ! ( -w $v && -x $v ) ]]; then
+    if [[ $temp || $grow ]]; then why="you may not change what is in $v"; else _owl_fails "you may not put a file in $v, so zip will stop"; fi; return
+  fi
+  [[ $temp && ! ( -d $temp && -w $temp && -x $temp ) ]] && { why="zip cannot use $temp for its temporary file"; return; }
+  [[ $test_ ]] && ! type -P unzip >/dev/null && { why="-T needs unzip, which is not installed here"; return; }
+  _owl_zip_read || return
+  args=("$f" "$to" "${names[@]}")
+  [[ -L $to ]] && { to=$(realpath -- "$to"); to=${to#"$PWD"/}; }
+  if [[ ! -e $to ]]; then make+=("$to"); elif [[ $out ]]; then over+=("$to"); else chg+=("$to") what='what is in'; fi
+  needs=checked; [[ -e $to && ! -w $to && ! $root ]] && { why="you may not change $to"; return; }
+  if [[ $del_ ]]; then printf -v w '  %s' "${nm[@]:0:5}"; note+=("takes out of it: ${w:2}$( (( total > 5 )) && echo "  and $(( total - 5 )) more")"); fi
+  [[ $gone && ! $del_ ]] && { _owl_zip_gone || return; }
+  swap[$to]=1
+  [[ $ask ]] && note+=("it will ask for a password first")
+  return 0
+}
+_owl_zip_takes() { # long-name kind : notes what an option means, and adds it to what the real zip may see. v has = and its value, w the rest of the letters
+  local vals=() k=${2#"$1"}
+  case $k in
+    r) if [[ $v ]]; then vals=("${v#=}"); else (( i < ${#all[@]} )) || { _owl_fails "zip needs one more word after --$1"; return 1; }; vals=("${all[i++]}"); fi ;;
+    l) if [[ $v ]]; then vals=("${v#=}"); else
+        (( i < ${#all[@]} )) || { _owl_fails "zip needs one more word after --$1"; return 1; }; vals=("${all[i++]}")
+        while (( i < ${#all[@]} )); do [[ ${all[i]} == @ ]] && { (( i++ )); break; }; [[ ${all[i]} == -* ]] && break; vals+=("${all[i++]}"); done
+      fi ;;
+    *) [[ $v ]] && { _owl_fails "zip stops with an error: --$1 takes no value"; return 1; }
+      [[ $N && $k != n ]] && { _owl_fails "zip stops with an error: --$1 cannot have a dash after it"; return 1; } ;;
+  esac
+  case $1 in
+    help | more-help | license | version) return 1 ;;                       # it prints that and stops, whatever comes next
+    show-*) [[ $N ]] && { why="--$1- is not covered yet"; return 1; }; case $1 in show-debug) ;; show-command) show=c ;; *) show=${show:-1} ;; esac; return 0 ;;
+    adjust-sfx | entry-comments | difference-archive | fix | fixfix | fifo | filesync | junk-sfx | logfile-path | latest-time | split-pause | unzip-command | copy-entries | archive-comment)
+      if [[ $1 == filesync ]]; then why="--$1 may leave the archive as it is, and that is not covered yet"; else why="--$1 is not covered yet"; fi; return 1 ;;
+    names-stdin) why="zip reads names from its input here, and those are only known once it runs"; return 1 ;;
+    -) _owl_fails "zip stops with an error: it does not know -mm"; return 1 ;;
+    split-size) [[ ${vals[0]} == @(0|-) ]] || { why="an archive in several parts is not covered yet"; return 1; }; whole=1; return 0 ;;
+    delete | update | freshen) [[ $action ]] && { _owl_fails "zip stops with an error: it does only one of -d, -u, -f and -U"; return 1; }; action=-${1:0:1}; [[ $1 == delete ]] && del_=1 ;;
+    move) gone=1; return ;;                                                  # never passed on: zip -sf -m really deletes files
+    grow) grow=1 ;; junk-paths) flat_=-j ;; DOS-names) short=-k ;; test) test_=1; return ;; output-file) out=${vals[0]} ;; temp-path) temp=${vals[0]}; return 0 ;;
+    encrypt) ask=1 pass_=1; return ;; password) pass_=1; [[ ${vals[0]} ]] || { _owl_fails "zip stops with an error: the password is empty"; return 1; }; return 0 ;;
+    quiet | verbose | log-append | log-info | display-* | dot-size | split-*) [[ $1 == dot-size ]] && ! [[ ${vals[0]} =~ ^[0-9]{1,6}[kmg]?$ ]] && { why="--dot-size=${vals[0]} is not covered yet"; return 1; }; return 0 ;;
+    from-date | before-date) dated=--$1 ;; recurse-paths | recurse-patterns) deep=1 ;;
+  esac
+  if (( ${#vals[@]} )); then for k in "${vals[@]}"; do pass+=("--$1=$k"); done; else pass+=("--$1$N"); fi
+}
+_owl_zip_list() { # which files it would take, or take out, into nm. The real zip says so with -sf, and then stops
+  local l code= head= e x=("$f"); [[ $f == -?* ]] && x=("./$f")
+  (( ${#names[@]} )) && x+=(-- "${names[@]}")
+  while IFS= read -r l; do
+    case $l in
+      '='*) code=${l#=} ;;
+      *"zip warning: name not matched: "*) l=${l##*not matched: }
+        if [[ $del_ ]]; then says+=("$l is not in $f"); elif [[ $l == *[*?[]* ]]; then says+=("nothing matches $l"); else says+=("$l does not exist"); fi ;;
+      *"zip error: "*) err=${l##*zip error: } ;;
+      "Would "*: | "Archive contains:") head=1 ;;
+      "Total "*) total=${l#Total }; total=${total%% *} ;;
+      '  '*) [[ $head ]] && nm+=("${l:2}") ;;
+    esac
+  done < <(timeout -s KILL .25 zip -sf "${pass[@]}" "${x[@]}" 2>&1 </dev/null; printf '\n=%s\n' "$?")
+  if [[ $code == 137 || $code == 124 ]]; then
+    [[ $gone || $action || -e $f || " ${pass[*]}" == *" --"@(include|exclude|from-date|before-date)=* ]] && { why="there are too many files to look through"; return 1; }
+    for e in "${names[@]}"; do [[ -e $e ]] && { total=1 nm=() last=maybe; return; }; done; why="there are too many files to look through"; return 1
+  elif [[ $code != 0 ]]; then
+    if [[ $err == *"Nothing to do"* ]]; then total=0; return; fi
+    _owl_fails "zip stops with an error: ${err:-it ended with $code}"; return 1
+  fi
+}
+_owl_zip_read() { # may it read all of them?
+  local p shut=; (( ${#names[@]} > 1 )) && for p in "${names[@]}"; do [[ $p == */ && -L ${p%/} ]] && { why="$p is a link to a folder, and zip may take it for two things with one name"; return 1; }; done
+  [[ $del_ || ! $deep && ${#names[@]} -eq 0 ]] && return
+  for p in "${nm[@]:0:BASHOWL_LIMIT}"; do [[ -e $p || -L $p ]] || p=/$p; [[ -e $p && ! -r $p && ! -L $p ]] && { shut=$p; break; }; done
+  [[ $shut ]] || return 0
+  [[ $gone ]] && { why="you may not read $shut, and zip then leaves some files where they are"; return 1; }
+  [[ $test_ ]] && { why="you may not read $shut, and with -T zip may then change nothing"; return 1; }
+  [[ $root ]] || _owl_fails "you may not read $shut, so zip leaves that out"; return 0
+}
+_owl_zip_gone() { # -m deletes the files it took, and then the folders that are empty. With -D it takes no folders, and leaves them
+  local p q d= files=() dirs=() l=() abs=() x; local -A away=() tried=()
+  (( ${#nm[@]} == total )) || { why="the list of files could not be read"; return 1; }
+  (( total <= BASHOWL_LIMIT )) || { why="-m with more than $BASHOWL_LIMIT files is not covered yet"; return 1; }
+  for p in "${names[@]}"; do [[ $p == /* ]] && abs+=("${p%/}"); [[ $p == - ]] && { why="-m with the name - is not covered yet"; return 1; }; done
+  for p in "${nm[@]}"; do                                                   # the archive has the names without a / in front
+    for q in "${abs[@]}"; do [[ /${p%/}/ == "$q"/* ]] && { [[ -e $p ]] && { why="$p and /$p are both there"; return 1; }; p=/$p; break; }; done
+    if [[ $p == */ ]]; then p=${p%/}; [[ -d $p ]] || { why="zip calls a folder $p, and that could not be found"; return 1; }; dirs+=("$p")
+    else [[ -e $p || -L $p ]] && ! [[ -d $p && ! -L $p ]] || { why="zip calls a file $p, and that could not be found"; return 1; }; files+=("$p"); fi
+  done
+  _owl_once "${files[@]}" || return; files=("${reply[@]}")
+  for p in "${keys[@]}"; do away[$p]=1; done
+  for p in "${files[@]}"; do [[ $p -ef $to ]] && { why="$to is also among the files it packs"; return 1; }; done
+  if (( ${#dirs[@]} )); then
+    readarray -d '' -t dirs < <(printf '%s\0' "${dirs[@]}" | LC_ALL=C sort -rzu)
+    for p in "${dirs[@]}"; do                                               # what is deepest comes first
+      [[ -L $p ]] && continue
+      q=$(realpath -- "$p"); [[ ${away[$q]} || $q == "$(realpath -- .)" && $p != . ]] && continue
+      [[ $(realpath -m -- "$to") == "$q"/* ]] && continue
+      [[ $p == . || $p == */. || $p == .. || $p == */.. ]] && continue
+      while IFS= read -r -d '' x; do [[ ${away[$q/$x]} ]] || continue 2; done < <(find "${p/#-/./-}/" -mindepth 1 -maxdepth 1 -printf '%f\0' 2>/dev/null)
+      [[ -r $p ]] || { why="you may not look inside $p"; return 1; }
+      away[$q]=1; files+=("$p"); kind[$p]=d
+    done
+  fi
+  [[ $root ]] || for p in "${files[@]}"; do                                 # zip only warns about what it cannot delete
+    q=$(realpath -s -- "$p"); q=${q%/*}; q=${q:-/}
+    [[ -w $q && -x $q && ( ! -k $q || -O $q || -O $p ) ]] || { why="you may not delete $p, and zip only says so after it has packed it"; return 1; }
+  done
+  del+=("${files[@]}"); args+=("${files[@]}")
+  (( ${#files[@]} )) && note+=("the archive holds what was in the old files")
+}
+END_OF_THIS_PART
+cat > "$1/zstd.bash" <<'END_OF_THIS_PART' || return
+# zstd: compresses files. It keeps the old file, unless you add --rm
+# kind: 1
+# options: -z, -d, -t, -l, -k, -f, -c, -q, -v, -n, -C, -r, -T2, -T0, -M128, -B1000, -19, -1, -h, -H, -V, -o new, --compress, --decompress,
+#     --uncompress, --test, --list, --keep, --force, --stdout, --quiet, --verbose, --rm, --ultra, --long, --long=27, --fast, --fast=3,
+#     --adapt, --check, --no-check, --sparse, --no-sparse, --no-progress, --progress, --content-size, --no-content-size, --single-thread,
+#     --threads=2, --threads 2, --memory=128MB, --memlimit=128MB, --memlimit-decompress=128MB, --rsyncable, --size-hint=9,
+#     --stream-size=9, --compress-literals, --no-compress-literals, --no-dictID, --zstd=strategy=3, --format=zstd,
+#     --output-dir-flat old, --output-dir-flat=old, --priority=rt, --auto-threads=logical, --pass-through, --asyncio, --no-asyncio, -b1, -p,
+#     --jobsize=1M, --block-size=1M, --target-compressed-block-size=2000, --row-match-finder, --no-row-match-finder, --help, --version
+# declined: --train, --train-cover, --train-fastcover, --train-legacy, --patch-from=a.log, --patch-apply=a.log, --filelist=names,
+#     --trace=x, --output-dir-mirror=old, --output-dir-flat=new, --exclude-compressed, --rm -c
+# folder: mkdir -p old logs; echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; echo 1 > 'my file'; echo old > c.log; zstd -q c.log; echo new > c.log; ln -s a.log link; echo nothing > broken.zst; echo 7 > secret; chmod 0 secret; echo 8 > web.tar; zstd -q --rm web.tar; mv web.tar.zst web.tzst; echo 1 > logs/x; echo 2 > logs/y
+# examples:
+#   $ zstd a.log
+#   creates 1 file: a.log.zst
+#   $ zstd -19 --rm a.log "my file"
+#   deletes 2 files (12 B): a.log  my file
+#   creates 2 files: a.log.zst  my file.zst
+#   each new file holds what was in the old one
+#   $ zstd c.log
+#   overwrites 1 file (17 B): c.log.zst
+#   c.log.zst exists, so zstd asks first
+#   $ zstd -q c.log
+#   c.log.zst exists, so zstd leaves it alone
+#   $ zstd -f c.log
+#   overwrites 1 file (17 B): c.log.zst
+#   $ zstd a.log -o b.log
+#   overwrites 1 file (11 B): b.log
+#   b.log exists, so zstd asks first
+#   $ zstd a.log b.log -o new
+#   no preview: not every zstd does the same with several files and -o here
+#   $ zstd -f a.log b.log -o new
+#   creates 1 file: new
+#   all of them go into that one file, one after the other
+#   $ zstd -r logs --output-dir-flat=old
+#   creates 2 files: old/x.zst  old/y.zst
+#   $ zstd -d web.tzst
+#   creates 1 file: web.tar
+#   $ zstd -d broken.zst
+#   broken.zst is not a file zstd can unpack
+#   $ zstd c.log.zst
+#   creates 1 file: c.log.zst.zst
+#   $ zstd old
+#   old is a folder, so zstd skips it
+#   $ zstd link
+#   link is a link, and zstd skips those without -f
+#   $ zstd secret nofile
+#   you may not read secret
+#   nofile does not exist
+#   $ cat a.log | zstd -o new
+#   creates 1 file: new
+#   $ cat a.log | zstd -o b.log
+#   b.log exists, so zstd leaves it alone
+#   $ zstd -c a.log > b.log
+#   overwrites 1 file (11 B): b.log
+#   > empties the file first
+#   $ zstd -t c.log.zst
+#   $ zstd --nope a.log
+#   zstd stops with an error: --nope is not possible here
+
+_owl_unzstd() { local un_=1; _owl_zstd "$@"; }
+_owl_zstd() {
+  _owl_load gzip && _owl_installed || return
+  local bench= w v un=$un_ job= force= keep=1 recurse= only= to= into= hush=0 quiet= plain= dict= all pass=() out T e i p k d file sound kept= end=.zst o where
+  local look=() order=() deep=() keys=(); local -A now=() had=() hard=() path=()
+  _owl_pack_all "$@" || return; all=("${reply[@]}") args=(); i=0
+  while (( i < ${#all[@]} )); do
+    w=${all[i++]} v=
+    if [[ $plain || $w != -?* ]]; then args+=("$w"); continue; fi
+    case $w in
+      --) plain=1 ;; --list) job=l ;; --compress) un= job= ;; --decompress | --uncompress) un=1 job= ;; --test) job=t ;; --force) force=1 ;; --version | --help) args=(); return ;;
+      --quiet) (( hush++ )) ;; --verbose) (( hush-- )) ;; --stdout) only=c to= ;; --keep) keep=1 ;; --rm) keep= ;;
+      --ultra | --check | --no-check | --sparse | --no-sparse | --no-progress | --progress | --content-size | --no-content-size | --single-thread | --fast | --adapt | --priority=rt) ;;
+      --train* | --trace* | --patch-* | --filelist* | --output-dir-mirror*) why="${w%%=*} is not covered yet"; return ;;
+      --exclude-compressed) why="--exclude-compressed is not covered yet"; return ;;
+      --max) w=$(command zstd -H 2>/dev/null); [[ $w == *--max* ]] || { _owl_fails "$cmd stops with an error: it does not know --max"; return; } ;;
+      --threads | --memlimit-decompress | --memlimit | --memory | --block-size | --split | --jobsize | --maxdict | --dictID | --stream-size | --target-compressed-block-size | \
+        --size-hint | --auto-threads) _owl_zstd_next || return; pass+=("$w=$v") ;;
+      --output-dir-flat | --output-dir-flat=*) if [[ $w == *=* ]]; then v=${w#*=}; else _owl_zstd_next || return; fi; into=$v; [[ $v ]] || { _owl_fails "$cmd needs the name of a folder after --output-dir-flat"; return; } ;;
+      --format=*) v=${w#*=}; end=.${v/#zstd/zst}; [[ $v == gzip ]] && end=.gz; pass+=("$w") ;;
+      --*) pass+=("$w") ;;
+      *) w=${w#-}
+        while [[ $w ]]; do
+          v=${w:0:1} w=${w:1}
+          case $v in
+            [0-9]) w=${w#"${w%%[!0-9]*}"}; [[ $w == [KMG]* ]] && { why="a level such as ${all[i-1]} is not covered yet"; return; } ;;
+            [VHh]) args=(); return ;; z) un= job= ;; d) un=1 job= ;; c) only=c to= ;; f) force=1 ;; q) (( hush++ )) ;; v) (( hush-- )) ;; k) keep=1 ;; t) job=t ;; l) job=l ;; r) recurse=1 ;;
+            b) job=b bench=1 ;; [nCSp]) ;;
+            o | D) if [[ $w == =* ]]; then v=$v${w#=} w=; else k=$v; _owl_zstd_next || return; v=$k$v; fi
+              if [[ $v == o* ]]; then to=${v:1} only=; else dict=${v:1}; fi ;;
+            [MTBeisP]) [[ $w =~ ^[0-9]*([KMG](iB|B)?)? ]]; k=$BASH_REMATCH; (( ${#k} < 10 )) || { why="-$v$k is not covered yet"; return; }; [[ $v == M ]] && pass+=("-M$k"); w=${w#"$k"} ;;
+            *) _owl_fails "$cmd stops with an error: it does not know -$v"; return ;;
+          esac
+        done ;;
+    esac
+  done
+  [[ $dict ]] && pass+=(-D "$dict")
+  (( ${#pass[@]} )) && { _owl_zstd_knows || return; }
+  [[ $bench && $job != b ]] && { why="-b with -d or -z measures speed in some versions of zstd, and writes files in others"; return; }
+  [[ $job == b ]] && { last=maybe; return; }
+  if [[ $only || $job ]]; then
+    [[ $only && ! $keep && ! $job ]] && { why="some versions of zstd delete the old file with --rm and -c"; return; }
+    only=c; [[ $job ]] && un=1 only=$job; (( ${#args[@]} )) || args=(-); _owl_pack_reads zstd "${pass[@]}"; return
+  fi
+  [[ $to && $into ]] && { why="-o with --output-dir-flat is not covered yet"; return; }
+  if [[ $into ]]; then [[ -d $into ]] || { why="$into is not a folder yet, and not every zstd makes it"; return; }; [[ $into == / ]] || into=${into%/}; fi
+  if [[ $to ]]; then
+    (( ${#args[@]} > 1 )) && [[ -d $to || $to == */* && ! -d ${to%/*}/ ]] && { why="zstd cannot write $to, and some versions ask something first"; return; }
+    [[ -L $to && ! -e $to ]] && { why="$to is a broken link, and not every zstd does the same then"; return; }
+    [[ -d $to ]] && { _owl_fails "$to is a folder, so $cmd cannot write to it"; return; }
+    [[ $to == */* && ! -d ${to%/*}/ ]] && { _owl_fails "there is no folder ${to%/*}, so $cmd cannot write $to"; return; }
+    [[ -e $to && ! -f $to || $to == /dev/* ]] && { why="$to is not a regular file"; return; }
+  fi
+  if (( ! ${#args[@]} )) || [[ "${args[*]}" == - ]]; then _owl_zstd_input; return; fi
+  _owl_pack_start || return
+  [[ $dict ]] && for p in "${args[@]}"; do [[ $p -ef $dict ]] && { why="zstd stops when it comes to $dict, because that is also its dictionary"; return; }; done
+  if [[ $to ]] && (( ${#args[@]} > 1 )); then _owl_zstd_one; return; fi
+  w=$into; [[ $to ]] && { w=.; [[ $to == */* ]] && w=${to%/*}/; }
+  [[ $w ]] && { where=$(realpath -- "$w"); where=${where%/}; }
+  for (( i = 0; i < ${#args[@]}; i++ )); do
+    p=${args[i]} k=${keys[i]} e=
+    _owl_pack_is "$p" "$k"
+    if [[ $T == l && ! $force ]]; then note+=("$p is a link, and $cmd skips those without -f"); [[ $recurse ]] && last=maybe; continue; fi
+    kept=1; _owl_pack_source 1 || { [[ $why ]] && return; continue; }
+    if [[ $to ]]; then out=$to
+    elif [[ $un ]]; then
+      _owl_zstd_ends "$p" || { [[ $why ]] && return; _owl_fails "$p does not end in .zst, so $cmd skips it"; continue; }
+      out=${p%"$e"}; [[ $e == .t* ]] && out+=.tar
+    else out=$p$end; fi
+    [[ $into ]] && out=${into%/}/${out##*/}
+    o=${where-${k%/*}}/${out##*/}
+    [[ $o == "$k" ]] && { _owl_fails "$cmd refuses to write over the file it reads"; continue; }
+    _owl_pack_is "$out" "$o"
+    if [[ ${deep[i]} && $T && ! $into ]] && { [[ ! $un ]] || _owl_zstd_ends "$out"; }; then why="what happens to $out depends on the order of the files in that folder"; return; fi
+    [[ $T == l && -d $out ]] && T=d
+    case $T in
+      d) (( ${#args[@]} > 1 )) && { why="$out is a folder, and some versions of zstd then crash before they come to the other files"; return; }
+        _owl_fails "$out is a folder, so $cmd leaves $p"; continue ;;
+      [flo])
+        [[ $out -ef $p ]] && { why="$out and $p are the same file"; return; }
+        [[ $T == o || ! -e $out ]] && { why="$out is not a regular file, and not every zstd does the same then"; return; }
+        [[ $root || -r $out ]] || { why="you may not read $out, and some versions of zstd then leave it alone"; return; }
+        [[ $force ]] || _owl_zstd_asks "$out" || { [[ $why ]] && return; continue; } ;;
+    esac
+    _owl_pack_put || return
+  done
+  [[ $kept || ${#args[@]} -eq 0 ]] || { last=fail; [[ $recurse ]] && last=maybe; }
+  [[ $recurse && $last == ok && ${#order[@]} -eq 0 ]] && last=maybe           # with nothing to do, some versions wait for input
+  _owl_pack_end "$cmd" -tq "${pass[@]}"
+}
+_owl_zstd_next() { # v becomes the word after an option
+  (( i < ${#all[@]} )) || { _owl_fails "$cmd needs one more word after $w"; return 1; }
+  v=${all[i++]}; [[ $v != -* ]] || { _owl_fails "$cmd stops with an error: after $w comes $v, which starts with a dash"; return 1; }
+}
+_owl_zstd_ends() { # name : e becomes the ending zstd knows it by, if any
+  for e in .zst .tzst .gz .tgz .lzma .xz .txz .lz4 .tlz4; do [[ ${1##*/} == ?*"$e" ]] && return; done; e=
+  [[ ${1##*/} == .@(t|)@(zst|gz|lzma|xz|lz4) ]] && why="a name such as $1 is not covered yet"
+  [[ $1 == *.zstd ]] && why="not every zstd knows the ending .zstd"; return 1
+}
+_owl_zstd_asks() { # name : it is there already
+  if (( hush > 0 )); then _owl_fails "$1 exists, so $cmd leaves it alone"; return 1; fi
+  [[ $stdin && $stdin != /dev/null ]] || [[ $prev == @('|'|'|&') ]] && { why="$1 exists, and $cmd takes what it reads as the answer"; return 1; }
+  [[ $stdin ]] && { _owl_fails "$1 exists, so $cmd leaves it alone"; return 1; }
+  note+=("$1 exists, so $cmd asks first"); last=maybe
+}
+_owl_zstd_input() { # packs what comes in. Only with -o does that end up in a file
+  if [[ ! $to ]]; then _owl_pack_input; return; fi; last=unknown
+  [[ $stdin || $force ]] || { _owl_fails "$cmd needs a name, or something to read"; return; }
+  [[ $un ]] && { why="what $cmd unpacks comes from somewhere else, so it is only known once it runs"; return; }
+  args=("$to")
+  if [[ ! -e $to ]]; then make+=("$to"); elif [[ $force ]]; then over+=("$to"); swap[$to]=1; else _owl_fails "$to exists, so $cmd leaves it alone"; fi
+}
+_owl_zstd_one() { # -o with several files: all go into one
+  [[ $force && $keep ]] || { why="not every zstd does the same with several files and -o here"; return; }
+  for p in "${args[@]}"; do
+    [[ $p == "$to" || $p -ef $to ]] && { why="$to is also among the files $cmd reads"; return; }
+    [[ -f $p && -r $p ]] || { why="$p cannot be read, and then $to holds only the others"; return; }
+    look+=("$p")
+  done
+  keep=1 out=$to p=$to now[$to]=new order=("$to") path[$to]=$to; [[ -e $to ]] && had[$to]=1
+  [[ $un ]] || look=()
+  _owl_pack_end "$cmd" -tq "${pass[@]}"; note+=("all of them go into that one file, one after the other")
+}
+_owl_zstd_knows() { # lets the real one read these options, with nothing to do. Most take a value, and not every version knows all of them
+  local w; timeout -s KILL .3 "$cmd" -z "${pass[@]}" -qc &>/dev/null </dev/null && return
+  for w in "${pass[@]}"; do [[ $w == -D ]] && break; timeout -s KILL .3 "$cmd" -z "$w" -qc &>/dev/null </dev/null || { _owl_fails "$cmd stops with an error: $w is not possible here"; return 1; }; done
+  [[ $dict ]] && { _owl_fails "$cmd cannot use $dict"; return 1; }
+  _owl_fails "$cmd stops with an error: these options do not go together"; return 1
+}
+END_OF_THIS_PART
+cat > "$1/zstdmt.bash" <<'END_OF_THIS_PART' || return
+# zstdmt: is zstd, with as many threads as there are processor cores
+# kind: 1
+# options: -d, -t, -f, -q, -v, -T2, -19, -o new, --rm, --long, --threads=2, --stdout, --force
+# declined: --train, --filelist=names
+# folder: echo 'GET / 200' > a.log; zstd -q a.log -o b.zst; echo 1 > c; zstd -q c
+# examples:
+#   $ zstdmt a.log
+#   creates 1 file: a.log.zst
+#   $ zstdmt -d b.zst
+#   creates 1 file: b
+#   $ zstdmt --rm -f c
+#   deletes 1 file (2 B): c
+#   overwrites 1 file (15 B): c.zst
+#   the new file holds what was in the old one
+
+_owl_zstdmt() { _owl_load zstd && _owl_zstd "$@"; }
 END_OF_THIS_PART
 }
 file_loader() { cat <<'END_OF_THIS_PART'

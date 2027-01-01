@@ -3,9 +3,9 @@
 ARG BASE=debian:13
 FROM $BASE
 RUN if command -v apt-get; then \
-        apt-get update && apt-get install -y --no-install-recommends git sudo procps python3-pyte && rm -rf /var/lib/apt/lists/*; \
+        apt-get update && apt-get install -y --no-install-recommends git sudo procps python3-pyte bzip2 unzip xz-utils zip zstd && rm -rf /var/lib/apt/lists/*; \
     else \
-        dnf install -y --setopt=install_weak_deps=False git sudo procps-ng util-linux diffutils python3-pyte && dnf clean all; \
+        dnf install -y --setopt=install_weak_deps=False git sudo procps-ng util-linux diffutils python3-pyte bzip2 unzip xz zip zstd && dnf clean all; \
     fi
 # sudo works only for users the system knows, so the person who runs the tests gets a name here.
 ARG WHO=1000

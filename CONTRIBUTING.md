@@ -1,6 +1,6 @@
 # Help build bashowl
 
-You need Linux, `gcc`, `make` and `python3`. Build it and check that everything works:
+You need Linux, `gcc`, `make`, `python3`, and the tools whose examples are compared: `zip`, `unzip`, `bzip2`, `xz` and `zstd`. Build it and check that everything works:
 
 ```
 make

@@ -163,3 +163,14 @@ One line for each choice, newest last.
 - `find -fprint x -delete` gets no preview when x lies in a folder that find looks through, because find may delete x again.
 - `find -exec` stays "no preview" until 0.5, where the command behind it is looked into.
 - A file that several parts of a line write is one file in the preview. After a `cd` in the line both names stay, because they can be different files.
+- `zip -sf` is asked which files `zip` would take. Its manual says that it shows them and then stops. `strace` shows that this is true for every option we pass on, but not with `-m`: `zip -sf -m old.zip a` deletes `a`. So `-m` is never passed on, nor is an option that names a program, a password or a log.
+- `unzip -Z`, `unzip -t`, `gzip -t` and the like only read. They get a fifth of a second. When an archive takes longer, the preview says that it is only right if the archive isn't damaged.
+- `gzip`, `bzip2`, `xz` and `zstd` share the functions in src/rules/gzip.bash, and each has its own order of questions, because each tool asks them in another order.
+- Several packed files of which one is damaged get no preview: the tools stop at different points. A single one is an error, and the file stays.
+- `zip -FS`, and `-m` with `-u` or `-f`, get no preview: they also depend on which files are the same in the archive, and `zip -sf` doesn't say that.
+- `zip -f` and `zip -u` without names look at every file the archive has already. The preview passes these names on itself, because `zip -sf` then lists the archive instead.
+- `zip -e` is previewed as if the password goes well, with a line that it asks for one. An archive that needs a password gets no preview from `unzip`.
+- `bzip2 -V a.log` compresses a.log in Fedora and only prints the version in Debian and Ubuntu, so it gets no preview with a name behind it.
+- `zstd --rm` with `-c`, or with `-o` and several files, gets no preview: zstd 1.4.8 in Ubuntu 22.04 deletes the files there and later versions don't.
+- `gzip -r` and `unzip` stop at 500 and 1,000 files and say "at least", because more would take longer than 300 ms.
+- The random tests run these tools on a terminal of their own, because most of them ask, and refuse to write to the screen, only there.
