@@ -5,7 +5,7 @@
     python3 tests/mounts.py 12 testing       other systems; the names are in tests/images.py
 """
 
-import os, shutil, subprocess, sys
+import concurrent.futures, os, shutil, subprocess, sys, tempfile
 import images
 
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src')
@@ -34,40 +34,74 @@ CASES = {  # command: a row the preview must have
     'sed -i s/o/0/ pin/file pin/free': 'pin/file is attached from somewhere else, so sed cannot replace it and stops there',
     'sed -i.bak s/o/0/ pin/file': 'pin/file is attached from somewhere else, so sed cannot replace it and stops there',
     'sed -i.bak s/o/0/ pin/free pin/mine': 'pin/mine.bak is attached from somewhere else, so sed cannot replace it and stops there',
+    'rm -f pin/file': 'pin/file is attached from somewhere else, so it stays',
+    'rm -f pin/file pin/free': 'deletes 1 file (4 B): pin/free',
+    'rm pin/file && mv pin/free x': 'so the part after && will not run',
+    'rm -rf pin': 'deletes 2 files (8 B): pin/',
+    'rm -r pin/file pin': 'disks or folders are attached at pin/file, pin/mine.bak, so these stay',
+    'unlink pin/file': 'pin/file is attached from somewhere else, so unlink cannot delete it',
+    'shred -u pin/file pin/free': 'pin/file is attached from somewhere else, so shred cannot delete it',
+    'mv pin/free pin/file': 'no preview: pin/file is attached from somewhere else, so mv',
+    'mv pin/file pin/new': 'no preview: pin/file is attached from somewhere else, so mv',
+    'mv -b pin/free pin/file': 'no preview: pin/file is attached from somewhere else, so mv',
+    'mv -T box/free box/blank': 'no preview: box/blank is attached from somewhere else, so mv',
+    'mv pin box': 'moves pin to box/pin',  # what is attached moves along
+    'mv pin box/blank': 'no preview: something is attached inside pin, and box/blank/ is on another disk',
+    'cp pin/free pin/file': 'overwrites 1 file',  # writing into it works
+    'cp --remove-destination pin/free pin/file': 'no preview: pin/file is attached from somewhere else, so cp',
+    'cp -b pin/free pin/file': 'no preview: pin/file is attached from somewhere else, so cp',
+    'cp -sf /work/pin/free pin/file': 'no preview: pin/file is attached from somewhere else, so cp',
+    'ln -sf free pin/file': 'no preview: pin/file is attached from somewhere else, so ln',
+    'install pin/free pin/file': 'no preview: pin/file is attached from somewhere else, so install',
+    'tar xf file.tar -C pin': 'no preview: pin/file is attached from somewhere else, so tar',
+    'tar xf file.tar -C pin --overwrite': 'overwrites 1 file',
+    'tar cf pin/new.tar --remove-files pin/file pin/free': 'no preview: pin/file is attached from somewhere else, so tar',
+    'tar cf pin/mine --backup=simple --suffix=.bak pin/free': 'no preview: pin/mine.bak is attached from somewhere else, so tar',
     'rmdir box/free box/blank': 'box/blank is where a disk is attached, so rmdir cannot delete it',
     'mv --no-copy box/f box/in/disk': 'box/in/disk/f is on another disk, so mv will refuse',
     'cp -l box/f box/in/disk': 'box/f is on another disk, so it cannot get a second name there',
     'ln box/f box/in/disk': 'box/f is on another disk, so it cannot get a second name there',
     'mv box/f box/in/disk': '',
 }
-RUN = '''cd /work || exit; echo f > box/f; for f in a b c d e g h; do echo $f > box/$f; done; echo d > box/in/disk/d; mkdir box/free; for f in free mine; do echo foo > pin/$f; done
+RUN = '''cd /work || exit; echo f > box/f; for f in a b c d e g h; do echo $f > box/$f; done; echo d > box/in/disk/d; mkdir box/free; for f in free mine; do echo foo > pin/$f; done; mkdir t; echo new > t/file; tar cf file.tar -C t file
 enable -f /opt/bashowl/bashowl.so bashowl && bashowl on /opt/bashowl/engine.bash
-bashowl explain "$1"; echo ==; BASHOWL_RAW=1; bashowl explain "$1"; echo ==; find box pin | sort; echo ==; eval "$1" 2>/dev/null; find box pin 2>/dev/null | sort'''
+bashowl explain "$1"; echo ==; BASHOWL_RAW=1; bashowl explain "$1"; echo ==; now() { find box pin 2>/dev/null | sort; echo ==; find box pin -type f -exec md5sum {} + 2>/dev/null | sort; echo ==; }; now; eval "$1" 2>/dev/null </dev/null; now'''
 
 
 def check(system, line, row):
-    disks = [x for p in ('in/disk', 'blank') for x in ('--tmpfs', f'/work/box/{p}:mode=777')]
-    disks += [x for p in ('file', 'mine.bak') for x in ('-v', f'{SRC}/commands.txt:/work/pin/{p}:ro,z')]  # a single file can be attached too
-    run = subprocess.run([TOOL, 'run', '--rm', '--network', 'none', *disks, '-v', f'{SRC}:/opt/bashowl:ro,z', f'bashowl-test:{system}', 'bash', '--norc', '-c', RUN, 'x', line], capture_output=True, text=True)
-    shown, raw, before, after = run.stdout.split('==\n')
+    with tempfile.TemporaryDirectory(prefix='bashowl-') as mine:
+        disks = [x for p in ('in/disk', 'blank') for x in ('--tmpfs', f'/work/box/{p}:mode=777')]
+        for p in ('file', 'mine.bak'):  # a single file can be attached too
+            with open(f'{mine}/{p}', 'w') as f:
+                f.write(f'foo in {p}\n')
+            disks += ['-v', f'{mine}/{p}:/work/pin/{p}:z']
+        run = subprocess.run([TOOL, 'run', '--rm', '--network', 'none', *disks, '-v', f'{SRC}:/opt/bashowl:ro,z', f'bashowl-test:{system}', 'bash', '--norc', '-c', RUN, 'x', line], capture_output=True, text=True)
+    shown, raw, before, old, after, new_, *_ = run.stdout.split('==\n')
     if 'too old for' in shown and '--no-copy' in line:
         return ''
     if row not in shown:
         return f'the row "{row}" is missing: {shown!r}'
     if 'no preview' in shown:
         return ''
-    was = set(before.split())
+    was, now = set(before.split()), set(after.split())
     said = [l.split('\t') for l in raw.splitlines()]
     gone = {os.path.normpath(l[1]) for l in said if l[0] in ('del', 'move')}
     new = {os.path.normpath(l[-1]) for l in said if l[0] in ('make', 'move', 'back')} - was
-    after = set(after.split())
-    return '' if (gone, new) == (was - after, after - was) else f'said {gone} gone and {new} new, really {was - after} and {after - was}'
+    other = {os.path.normpath(l[1]) for l in said if l[0] in ('over', 'chg')}
+    whole = tuple(os.path.normpath(p) + '/' for l in said if l[0] == 'move' for p in l[1:])  # what is in a folder moves along
+    top = lambda names: {x for x in names if not x.startswith(whole)}
+    a, b = (dict(reversed(l.split()) for l in text.splitlines()) for text in (old, new_))
+    changed = {x for x in a if x in b and a[x] != b[x]}
+    real = top(was - now), top(now - was), changed
+    return '' if (gone, new, other) == real else 'said {} gone, {} new and {} changed, really {}, {} and {}'.format(gone, new, other, *real)
 
 
 bad = 0
 for system in sys.argv[1:] or ['13']:
     images.build(TOOL, f'bashowl-test:{system}')
-    misses = [f'  WRONG {line}: {r}' for line, row in CASES.items() if (r := check(system, line, row))]
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        said = pool.map(lambda c: check(system, *c), CASES.items())
+        misses = [f'  WRONG {line}: {r}' for line, r in zip(CASES, said) if r]
     print(f'bashowl-test:{system}: {len(CASES) - len(misses)} of {len(CASES)} previews next to attached disks right', *misses, sep='\n')
     bad += len(misses)
 sys.exit(bool(bad))

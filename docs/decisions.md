@@ -138,6 +138,7 @@ One line for each choice, newest last.
 - `ln` says where a link leads, and that it leads nowhere, as a dim line: people do make such links on purpose.
 - With more than 1,500 names, as in `rm d/*`, `rm` looks at the first 500 and says "at least", because it takes names in order. Of the rest it still reads options and the folders that matter most, such as `/`. `mv`, `cp` and the others give no preview then, because a file that would be overwritten could be among the rest.
 - `rm -r` looks up attached disks in /proc/self/mountinfo, which needs no rights.
+- A file can be attached from outside too, as /etc/hosts is in a container. The engine checks for that after every rule, so a new rule gets it for free: whatever a command would delete, move or replace there gets "no preview" with the reason. `rm`, `unlink` and `shred` say exactly what stays.
 - Before 9.0, `rm` leaves out the file that comes after an empty folder it can't delete, such as an empty disk. The preview reads the folder in the order rm does and names that file, and gives no preview where the names on the line decide it.
 - `bashowl expand` itself cuts a list of more than 1,500 names, because making a bash array of 100,000 names took longer than all the rest.
 - `cp -u -p` onto a disk that may keep less exact times gets no preview when the times are less than 3 seconds apart.

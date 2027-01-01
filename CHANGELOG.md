@@ -57,6 +57,8 @@ Wrong previews that are fixed:
   rm also has a bug there and leaves out the file after an empty disk. The preview says which one.
 - `find -delete` and `sed -i` with a single file that is attached from somewhere else, such as /etc/hosts in a container. Both previews showed
   it as gone or changed, but it stays.
+- The same with `rm`, `mv`, `unlink`, `shred -u`, `ln -f`, `install`, `tar`, and `cp` with `-b`, `-lf`, `-sf` or `--remove-destination`: all of
+  them showed the attached file as deleted, moved or replaced. Plain `cp` was right, because it writes into the file.
 - `rm -rf ~` and `rm -rf /etc`, typed by an ordinary user, said only "no preview". The warning that this is your home or a system folder now
   stands above it.
 - `tar xf a.tar --backup` got the name of the old file wrong when the archive had numbered backups in it. It now gets "no preview".

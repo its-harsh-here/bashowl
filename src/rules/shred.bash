@@ -38,7 +38,7 @@
 
 _owl_shred() {
   _owl_getopt 'f/force n:/iterations: /random-source: /remove:: s:/size: u/ v/verbose x/exact z/zero' "$@" || return
-  local f v p t i passes=3 zero= bytes= remove= force= source= many=() real; local -A gone=() done=() names=()
+  local f v p t i passes=3 zero= bytes= remove= force= source= many=() mounts=() real; local -A gone=() done=() names=() held=()
   needs=owner
   for f in "${flags[@]}"; do
     v=${f#*=}
@@ -61,7 +61,7 @@ _owl_shred() {
   readarray -d '' -t reals < <(realpath -mz -- "${args[@]}" 2>/dev/null)
   (( ${#reals[@]} == ${#args[@]} )) || { why="these names could not be looked up"; return; }
   while IFS=$'\t' read -r -d '' i v p; do names[$p]="$i $v"; done < <(find -L "${args[@]/#-/./-}" -maxdepth 0 -printf '%n\t%s\t%p\0' 2>/dev/null)
-  flat=1; _owl_under "${args[@]}"; flat=
+  flat=1; _owl_under "${args[@]}"; flat=; [[ $remove ]] && _owl_load rm && _owl_mounts
   for p in "${args[@]}"; do
     (( at++ )); [[ $p == - ]] && { why="- means the output, and where that goes is not covered yet"; return; }
     [[ -e $p ]] || { [[ -L $p ]] && _owl_fails "$p is a broken link, so shred cannot open it" || _owl_missing "$p"; continue; }
@@ -74,15 +74,16 @@ _owl_shred() {
     if [[ ! -w $p && ! $root ]] && (( EUID )); then
       [[ $force && -O $p ]] || { _owl_fails "you may not write to $p"; continue; }
     fi
+    [[ $remove ]] && _owl_mounted "$p" && { held[$t]=1; _owl_fails "$p is attached from somewhere else, so shred cannot delete it"; }
     [[ -b $p ]] && warn+=("this wipes the whole disk $p")
     f=$p; [[ $p == -* ]] && f=./$p; i=${names[$f]%% *} v=${names[$f]##* }
     if (( passes )) && [[ ${bytes:-$v} != 0 || -b $p ]]; then
       (( i > 1 )) && note+=("$p has other names too, and what is in them is lost as well")
-      if [[ ! $remove || -L $p ]] && [[ ! ${done[$real]} ]]; then f=$p; [[ -L $p ]] && { note+=("$p is a link, so the file it points to is wiped"); f=${real#"$PWD"/}; }; over+=("$f"); fi
+      if [[ ! $remove || -L $p || ${held[$t]} ]] && [[ ! ${done[$real]} ]]; then f=$p; [[ -L $p ]] && { note+=("$p is a link, so the file it points to is wiped"); f=${real#"$PWD"/}; }; over+=("$f"); fi
       done[$real]=1
     elif [[ $remove && $v != 0 && ( -L $p || $i -gt 1 ) ]]; then why="$p has another name that would be emptied"; return
     elif [[ ! $remove ]]; then note+=("$p stays as it is, because there is nothing to write"); fi
-    if [[ $remove ]]; then
+    if [[ $remove && ! ${held[$t]} ]]; then
       del+=("$p"); gone[$t]=1
     fi
   done

@@ -845,6 +845,24 @@ _owl_allowed() {
   done
 }
 
+# A disk, folder or file can be attached at a name from somewhere else, as /etc/hosts is in a container. Such a name can't be deleted, renamed
+# or replaced, not even by root. Writing into the file works. rm, rmdir, find, sed and shred look at this themselves.
+_owl_attached() {
+  local p d m mounts=() l=("${del[@]:n[0]}" "${moved[@]:n[4]}" "${back[@]:n[7]}"); local -A names=()
+  for p in "${over[@]:n[1]}" "${chg[@]:n[3]}"; do [[ ${swap[$p]} || ( $needs == folder && $cmd != tar ) ]] && l+=("$p"); done
+  (( ${#l[@]} )) && [[ $cmd != @(rm|rmdir|find|sed|shred) ]] || return 0
+  _owl_load rm && _owl_mounts; for p in "${mounts[@]}"; do names[${p##*/}]=1; done
+  for p in "${l[@]}"; do
+    d=${p%"${p##*[!/]}"}; d=${d##*/}; [[ $d && ${names[$d]} ]] && _owl_mounted "$p" && { why="${p#./} is attached from somewhere else, so $cmd cannot delete, move or replace it"; return; }
+  done
+  for (( i = n[4]; i < ${#moved[@]}; i += 2 )); do                         # a folder with a disk in it can move, but only on its own disk
+    p=${moved[i]}; [[ -d $p && ! -L $p ]] || continue
+    m=$(realpath -- "$p"); [[ " ${mounts[*]}" == *" $m/"* ]] || continue
+    d=.; [[ ${moved[i+1]} == */* ]] && d=${moved[i+1]%/*}/
+    [[ $(stat -c '%d %m' -- "$p") == $(stat -c '%d %m' -- "$d") ]] || { why="something is attached inside $p, and $d is on another disk"; return; }
+  done
+}
+
 # ---- 3. Commands without a rule -------------------------------------------------------------------------
 # Silence means "this changes nothing". So each of these gets one line, unless it only reads.
 
@@ -1084,6 +1102,7 @@ _owl_command() { # separator words... : one command from the line
       *) if _owl_knows "$cmd"; then _owl_load "$cmd" || return; rule=_owl_${cmd//[!a-zA-Z0-9_]/_} last=ok; $rule "$@"; elif [[ $cmd ]]; then _owl_unruled "$@"; fi ;;
     esac
   fi
+  [[ $why || ! $rule ]] || _owl_attached
   [[ ! $why && ! $root ]] && (( EUID )) && { _owl_allowed; [[ ! $why && $rule ]] && declare -F "${rule}_allowed" >/dev/null && "${rule}_allowed"; }
   [[ $why ]] && return
   _owl_inside
@@ -4072,7 +4091,11 @@ _owl_tree() { # a folder with everything in it. s, t and the rest come from _owl
   if [[ $newer && $mode && ! $keep$bak$sym$hard$anew$hollow && -d $t ]] && _owl_exact "$t/"; then plain=1; fi
   for f in "${found[@]}"; do
     [[ $skip && $f == "$skip"/* ]] && continue
-    d=${f#"$p"}; d=${d#"${d%%[!/]*}"} x=${kind[$f]}
+    d=${f#"$p"} x=${kind[$f]}; [[ $d == /* ]] && d=${d#"${d%%[!/]*}"}
+    if [[ $x == f && $d && ! $there$sym$hard ]]; then                      # most names: the same as below, only faster
+      [[ -r $f || $root ]] || { why="you may not read $f"; return 1; }
+      make+=("${t%/}/$d"); continue
+    fi
     if [[ $d && $x == d && ${copied[$real/$d]} ]]; then                     # cp copies a folder it was given by name only once
       _owl_fails "$f was already copied to ${copied[$real/$d]}, so cp refuses to copy it again"; skip=$f; continue
     fi
@@ -4257,7 +4280,7 @@ _owl_rm() {
     [[ $lap ]] && { _owl_once "${found[@]}" || return; found=("${reply[@]}"); }
   fi
   (( ${#sys[@]} )) && warn+=("includes top-level system folders: ${sys[*]:0:6}")
-  (( ${#todo[@]} )) && { [[ $rec ]] || _owl_has d dir; } && { _owl_mounts; (( ${#mounts[@]} )) && { _owl_rm_mounts || return; }; }
+  (( ${#todo[@]} )) && { _owl_mounts; _owl_rm_mounts || return; }
   del+=("${found[@]}")
   p=                                                                     # questions come first: only three notes fit on screen
   if [[ $ask == once ]]; then [[ $rec || ${#args[@]} -gt 3 ]] && (( ${#args[@]} )) && p="it will ask once before deleting" asks=1
@@ -4275,10 +4298,13 @@ _owl_mounted() { # path : is a disk, folder or file attached right there? After 
   local p=${1%"${1##*[!/]}"}; [[ " ${mounts[*]} " == *"/${p##*/} "* && ! -L $p && " ${mounts[*]} " == *" $(realpath -- "$p") "* ]]
 }
 _owl_rm_mounts() { # rm empties a folder where a disk is attached, but the folder itself stays, and so do the ones around it
-  local i m p q f dev left=() held=() lost=() skips=() rest old= more_than_one; local -A stays=() bare=()
+  local i m p q f dev left=() held=() lost=() skips=() rest old= more_than_one; local -A stays=() bare=() names=()
+  for p in "${mounts[@]}"; do names[/${p##*/}]=1; done                       # a single file can be attached too, as /etc/hosts is in a container
+  for p in "${todo[@]}"; do p=${p%"${p##*[!/]}"}; [[ -d $p || ${names[/${p##*/}]} ]] && break; p=; done
+  [[ $p ]] || return 0
   _owl_once "${todo[@]}" || return
   for i in "${!todo[@]}"; do
-    p=${todo[i]%"${todo[i]##*[!/]}"}; [[ -d ${todo[i]} && ! -L $p && ${todo[i]} =~ [^/] ]] || continue
+    p=${todo[i]%"${todo[i]##*[!/]}"}; [[ ( -d ${todo[i]} || ${names[/${p##*/}]} ) && ! -L $p && ${todo[i]} =~ [^/] ]] || continue
     for m in "${mounts[@]}"; do
       [[ $m == "${keys[i]}" || $m == "${keys[i]}"/* ]] || continue
       [[ $apart ]] && { why="--preserve-root=all with attached disks is not covered yet"; return 1; }
@@ -4286,7 +4312,7 @@ _owl_rm_mounts() { # rm empties a folder where a disk is attached, but the folde
       held+=("$q"); [[ -d $q ]] && _owl_empty "$q" && bare[$i/$q]=$rest
       if _owl_has '' one-file-system && [[ $rest && $(stat -c %d -- "$q") != $(stat -c %d -- "$p") ]]; then
         for dev in "${found[@]}"; do [[ $dev == "$q"/* ]] && stays[$dev]=1; done
-      elif [[ $rest ]]; then lost+=("$q"); fi
+      elif [[ $rest && -d $q ]]; then lost+=("$q"); fi
       while [[ $rest ]]; do stays[$f$rest]=1; [[ $rest == */* ]] || break; rest=${rest%/*}; done
       stays[${todo[i]}]=1
     done
@@ -4294,7 +4320,7 @@ _owl_rm_mounts() { # rm empties a folder where a disk is attached, but the folde
   (( ${#bare[@]} )) && { _owl_rm_skips || return; }
   (( ${#stays[@]} )) || return 0
   (( ${#lost[@]} )) && { _owl_list "${lost[@]}"; warn+=("what is on the disk${more_than_one:+s} attached at $f goes too"); }
-  _owl_list "${held[@]}"; if [[ $more_than_one ]]; then note+=("disks or folders are attached at $f, so these stay"); else note+=("$f is where a disk or folder is attached, so it stays"); fi
+  _owl_list "${held[@]}"; if [[ $more_than_one ]]; then note+=("disks or folders are attached at $f, so these stay"); elif [[ -d ${held[0]} ]]; then note+=("$f is where a disk or folder is attached, so it stays"); else note+=("$f is attached from somewhere else, so it stays"); fi
   for f in "${found[@]}"; do [[ ${stays[$f]} ]] || left+=("$f"); done; found=("${left[@]}")
 }
 _owl_rm_skips() { # before 9.0, rm had a bug: when it can't delete an empty folder, it leaves out the file that comes next
@@ -4724,7 +4750,7 @@ cat > "$1/shred.bash" <<'END_OF_THIS_PART' || return
 
 _owl_shred() {
   _owl_getopt 'f/force n:/iterations: /random-source: /remove:: s:/size: u/ v/verbose x/exact z/zero' "$@" || return
-  local f v p t i passes=3 zero= bytes= remove= force= source= many=() real; local -A gone=() done=() names=()
+  local f v p t i passes=3 zero= bytes= remove= force= source= many=() mounts=() real; local -A gone=() done=() names=() held=()
   needs=owner
   for f in "${flags[@]}"; do
     v=${f#*=}
@@ -4747,7 +4773,7 @@ _owl_shred() {
   readarray -d '' -t reals < <(realpath -mz -- "${args[@]}" 2>/dev/null)
   (( ${#reals[@]} == ${#args[@]} )) || { why="these names could not be looked up"; return; }
   while IFS=$'\t' read -r -d '' i v p; do names[$p]="$i $v"; done < <(find -L "${args[@]/#-/./-}" -maxdepth 0 -printf '%n\t%s\t%p\0' 2>/dev/null)
-  flat=1; _owl_under "${args[@]}"; flat=
+  flat=1; _owl_under "${args[@]}"; flat=; [[ $remove ]] && _owl_load rm && _owl_mounts
   for p in "${args[@]}"; do
     (( at++ )); [[ $p == - ]] && { why="- means the output, and where that goes is not covered yet"; return; }
     [[ -e $p ]] || { [[ -L $p ]] && _owl_fails "$p is a broken link, so shred cannot open it" || _owl_missing "$p"; continue; }
@@ -4760,15 +4786,16 @@ _owl_shred() {
     if [[ ! -w $p && ! $root ]] && (( EUID )); then
       [[ $force && -O $p ]] || { _owl_fails "you may not write to $p"; continue; }
     fi
+    [[ $remove ]] && _owl_mounted "$p" && { held[$t]=1; _owl_fails "$p is attached from somewhere else, so shred cannot delete it"; }
     [[ -b $p ]] && warn+=("this wipes the whole disk $p")
     f=$p; [[ $p == -* ]] && f=./$p; i=${names[$f]%% *} v=${names[$f]##* }
     if (( passes )) && [[ ${bytes:-$v} != 0 || -b $p ]]; then
       (( i > 1 )) && note+=("$p has other names too, and what is in them is lost as well")
-      if [[ ! $remove || -L $p ]] && [[ ! ${done[$real]} ]]; then f=$p; [[ -L $p ]] && { note+=("$p is a link, so the file it points to is wiped"); f=${real#"$PWD"/}; }; over+=("$f"); fi
+      if [[ ! $remove || -L $p || ${held[$t]} ]] && [[ ! ${done[$real]} ]]; then f=$p; [[ -L $p ]] && { note+=("$p is a link, so the file it points to is wiped"); f=${real#"$PWD"/}; }; over+=("$f"); fi
       done[$real]=1
     elif [[ $remove && $v != 0 && ( -L $p || $i -gt 1 ) ]]; then why="$p has another name that would be emptied"; return
     elif [[ ! $remove ]]; then note+=("$p stays as it is, because there is nothing to write"); fi
-    if [[ $remove ]]; then
+    if [[ $remove && ! ${held[$t]} ]]; then
       del+=("$p"); gone[$t]=1
     fi
   done
@@ -5165,7 +5192,7 @@ _owl_tar_pack() {
   if [[ $job == c && $f != - ]]; then
     if [[ $backup && ( -f $f || -L $f ) ]]; then
       q=.; [[ $f == */* ]] && q=${f%/*}/; [[ -w $q && -x $q || $root ]] || { why="you may not change what is in ${q%/}"; return; }
-      _owl_tar_aside "$f" || return; over+=("$f")
+      _owl_tar_aside "$f" || return; over+=("$f") swap[$f]=1
     else _owl_tar_out "$f" || {
       if [[ $prog && $remove ]]; then why="tar cannot write $f, and --remove-files may delete the files all the same"
       elif [[ $prog && ( $snap || $ask ) ]]; then why="$f: ${note[-1]}"; fi; return; }
@@ -5241,7 +5268,7 @@ _owl_tar_aside() { # file : it gets another name before a new one takes its plac
   [[ -d $b ]] && { why="$b is a folder"; return 1; }
   [[ $back ]] || note+=("the old one stays as $b"); back=1
   [[ $job == x ]] && return
-  if [[ -e $b || -L $b ]]; then over+=("$b"); else make+=("$b"); fi
+  if [[ -e $b || -L $b ]]; then over+=("$b") swap[$b]=1; else make+=("$b"); fi
 }
 _owl_tar_remove() { # --remove-files : what it packed goes away, and folders too when nothing is left in them
   local -A taken=() stay=(); local j p q x folders=() files=() left=
@@ -5359,8 +5386,8 @@ _owl_tar_unpack() {
   done
   for q in "${order[@]}"; do                                                # what was there before, and what is there now?
     T=${new[$q]}; [[ $T ]] || continue
-    if [[ ! ${had[$q]} ]]; then if [[ ! ${gone[$q]} ]]; then make+=("$q"); [[ $T == d ]] && kind[$q]=d; elif [[ $T != d || ${kind[$q]} != d ]]; then over+=("$q"); fi
-    elif [[ ${had[$q]} != d || $T != d ]]; then over+=("$q"); fi
+    if [[ ! ${had[$q]} ]]; then if [[ ! ${gone[$q]} ]]; then make+=("$q"); [[ $T == d ]] && kind[$q]=d; elif [[ $T != d || ${kind[$q]} != d ]]; then over+=("$q") swap[$q]=1; fi
+    elif [[ ${had[$q]} != d || $T != d ]]; then over+=("$q") swap[$q]=1; fi
   done
   over+=("${!wrote[@]}")
   for q in "${!gone[@]}"; do [[ ${new[$q]} ]] || del+=("$q"); done
@@ -5845,11 +5872,12 @@ cat > "$1/unlink.bash" <<'END_OF_THIS_PART' || return
 
 _owl_unlink() {
   _owl_getopt '' "$@" || return
-  local p=${args[0]}
+  local p=${args[0]} mounts=()
   (( ${#args[@]} )) || { last=fail; return; }
   (( ${#args[@]} == 1 )) || { _owl_fails "unlink takes only one name"; return; }
   if [[ ! -e $p && ! -L $p ]]; then _owl_missing "$p"
   elif [[ -d $p && ! -L $p ]]; then _owl_fails "$p is a folder, so unlink refuses it"
+  elif _owl_load rm && _owl_mounts && _owl_mounted "$p"; then _owl_fails "$p is attached from somewhere else, so unlink cannot delete it"
   else flat=1; _owl_under "$p"; flat=; del+=("$p"); fi
 }
 END_OF_THIS_PART

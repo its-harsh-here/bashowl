@@ -283,6 +283,24 @@ _owl_allowed() {
   done
 }
 
+# A disk, folder or file can be attached at a name from somewhere else, as /etc/hosts is in a container. Such a name can't be deleted, renamed
+# or replaced, not even by root. Writing into the file works. rm, rmdir, find, sed and shred look at this themselves.
+_owl_attached() {
+  local p d m mounts=() l=("${del[@]:n[0]}" "${moved[@]:n[4]}" "${back[@]:n[7]}"); local -A names=()
+  for p in "${over[@]:n[1]}" "${chg[@]:n[3]}"; do [[ ${swap[$p]} || ( $needs == folder && $cmd != tar ) ]] && l+=("$p"); done
+  (( ${#l[@]} )) && [[ $cmd != @(rm|rmdir|find|sed|shred) ]] || return 0
+  _owl_load rm && _owl_mounts; for p in "${mounts[@]}"; do names[${p##*/}]=1; done
+  for p in "${l[@]}"; do
+    d=${p%"${p##*[!/]}"}; d=${d##*/}; [[ $d && ${names[$d]} ]] && _owl_mounted "$p" && { why="${p#./} is attached from somewhere else, so $cmd cannot delete, move or replace it"; return; }
+  done
+  for (( i = n[4]; i < ${#moved[@]}; i += 2 )); do                         # a folder with a disk in it can move, but only on its own disk
+    p=${moved[i]}; [[ -d $p && ! -L $p ]] || continue
+    m=$(realpath -- "$p"); [[ " ${mounts[*]}" == *" $m/"* ]] || continue
+    d=.; [[ ${moved[i+1]} == */* ]] && d=${moved[i+1]%/*}/
+    [[ $(stat -c '%d %m' -- "$p") == $(stat -c '%d %m' -- "$d") ]] || { why="something is attached inside $p, and $d is on another disk"; return; }
+  done
+}
+
 # ---- 3. Commands without a rule -------------------------------------------------------------------------
 # Silence means "this changes nothing". So each of these gets one line, unless it only reads.
 
@@ -522,6 +540,7 @@ _owl_command() { # separator words... : one command from the line
       *) if _owl_knows "$cmd"; then _owl_load "$cmd" || return; rule=_owl_${cmd//[!a-zA-Z0-9_]/_} last=ok; $rule "$@"; elif [[ $cmd ]]; then _owl_unruled "$@"; fi ;;
     esac
   fi
+  [[ $why || ! $rule ]] || _owl_attached
   [[ ! $why && ! $root ]] && (( EUID )) && { _owl_allowed; [[ ! $why && $rule ]] && declare -F "${rule}_allowed" >/dev/null && "${rule}_allowed"; }
   [[ $why ]] && return
   _owl_inside

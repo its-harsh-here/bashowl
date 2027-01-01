@@ -458,7 +458,11 @@ _owl_tree() { # a folder with everything in it. s, t and the rest come from _owl
   if [[ $newer && $mode && ! $keep$bak$sym$hard$anew$hollow && -d $t ]] && _owl_exact "$t/"; then plain=1; fi
   for f in "${found[@]}"; do
     [[ $skip && $f == "$skip"/* ]] && continue
-    d=${f#"$p"}; d=${d#"${d%%[!/]*}"} x=${kind[$f]}
+    d=${f#"$p"} x=${kind[$f]}; [[ $d == /* ]] && d=${d#"${d%%[!/]*}"}
+    if [[ $x == f && $d && ! $there$sym$hard ]]; then                      # most names: the same as below, only faster
+      [[ -r $f || $root ]] || { why="you may not read $f"; return 1; }
+      make+=("${t%/}/$d"); continue
+    fi
     if [[ $d && $x == d && ${copied[$real/$d]} ]]; then                     # cp copies a folder it was given by name only once
       _owl_fails "$f was already copied to ${copied[$real/$d]}, so cp refuses to copy it again"; skip=$f; continue
     fi

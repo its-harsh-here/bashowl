@@ -385,7 +385,7 @@ _owl_tar_pack() {
   if [[ $job == c && $f != - ]]; then
     if [[ $backup && ( -f $f || -L $f ) ]]; then
       q=.; [[ $f == */* ]] && q=${f%/*}/; [[ -w $q && -x $q || $root ]] || { why="you may not change what is in ${q%/}"; return; }
-      _owl_tar_aside "$f" || return; over+=("$f")
+      _owl_tar_aside "$f" || return; over+=("$f") swap[$f]=1
     else _owl_tar_out "$f" || {
       if [[ $prog && $remove ]]; then why="tar cannot write $f, and --remove-files may delete the files all the same"
       elif [[ $prog && ( $snap || $ask ) ]]; then why="$f: ${note[-1]}"; fi; return; }
@@ -461,7 +461,7 @@ _owl_tar_aside() { # file : it gets another name before a new one takes its plac
   [[ -d $b ]] && { why="$b is a folder"; return 1; }
   [[ $back ]] || note+=("the old one stays as $b"); back=1
   [[ $job == x ]] && return
-  if [[ -e $b || -L $b ]]; then over+=("$b"); else make+=("$b"); fi
+  if [[ -e $b || -L $b ]]; then over+=("$b") swap[$b]=1; else make+=("$b"); fi
 }
 _owl_tar_remove() { # --remove-files : what it packed goes away, and folders too when nothing is left in them
   local -A taken=() stay=(); local j p q x folders=() files=() left=
@@ -579,8 +579,8 @@ _owl_tar_unpack() {
   done
   for q in "${order[@]}"; do                                                # what was there before, and what is there now?
     T=${new[$q]}; [[ $T ]] || continue
-    if [[ ! ${had[$q]} ]]; then if [[ ! ${gone[$q]} ]]; then make+=("$q"); [[ $T == d ]] && kind[$q]=d; elif [[ $T != d || ${kind[$q]} != d ]]; then over+=("$q"); fi
-    elif [[ ${had[$q]} != d || $T != d ]]; then over+=("$q"); fi
+    if [[ ! ${had[$q]} ]]; then if [[ ! ${gone[$q]} ]]; then make+=("$q"); [[ $T == d ]] && kind[$q]=d; elif [[ $T != d || ${kind[$q]} != d ]]; then over+=("$q") swap[$q]=1; fi
+    elif [[ ${had[$q]} != d || $T != d ]]; then over+=("$q") swap[$q]=1; fi
   done
   over+=("${!wrote[@]}")
   for q in "${!gone[@]}"; do [[ ${new[$q]} ]] || del+=("$q"); done

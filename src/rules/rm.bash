@@ -115,7 +115,7 @@ _owl_rm() {
     [[ $lap ]] && { _owl_once "${found[@]}" || return; found=("${reply[@]}"); }
   fi
   (( ${#sys[@]} )) && warn+=("includes top-level system folders: ${sys[*]:0:6}")
-  (( ${#todo[@]} )) && { [[ $rec ]] || _owl_has d dir; } && { _owl_mounts; (( ${#mounts[@]} )) && { _owl_rm_mounts || return; }; }
+  (( ${#todo[@]} )) && { _owl_mounts; _owl_rm_mounts || return; }
   del+=("${found[@]}")
   p=                                                                     # questions come first: only three notes fit on screen
   if [[ $ask == once ]]; then [[ $rec || ${#args[@]} -gt 3 ]] && (( ${#args[@]} )) && p="it will ask once before deleting" asks=1
@@ -133,10 +133,13 @@ _owl_mounted() { # path : is a disk, folder or file attached right there? After 
   local p=${1%"${1##*[!/]}"}; [[ " ${mounts[*]} " == *"/${p##*/} "* && ! -L $p && " ${mounts[*]} " == *" $(realpath -- "$p") "* ]]
 }
 _owl_rm_mounts() { # rm empties a folder where a disk is attached, but the folder itself stays, and so do the ones around it
-  local i m p q f dev left=() held=() lost=() skips=() rest old= more_than_one; local -A stays=() bare=()
+  local i m p q f dev left=() held=() lost=() skips=() rest old= more_than_one; local -A stays=() bare=() names=()
+  for p in "${mounts[@]}"; do names[/${p##*/}]=1; done                       # a single file can be attached too, as /etc/hosts is in a container
+  for p in "${todo[@]}"; do p=${p%"${p##*[!/]}"}; [[ -d $p || ${names[/${p##*/}]} ]] && break; p=; done
+  [[ $p ]] || return 0
   _owl_once "${todo[@]}" || return
   for i in "${!todo[@]}"; do
-    p=${todo[i]%"${todo[i]##*[!/]}"}; [[ -d ${todo[i]} && ! -L $p && ${todo[i]} =~ [^/] ]] || continue
+    p=${todo[i]%"${todo[i]##*[!/]}"}; [[ ( -d ${todo[i]} || ${names[/${p##*/}]} ) && ! -L $p && ${todo[i]} =~ [^/] ]] || continue
     for m in "${mounts[@]}"; do
       [[ $m == "${keys[i]}" || $m == "${keys[i]}"/* ]] || continue
       [[ $apart ]] && { why="--preserve-root=all with attached disks is not covered yet"; return 1; }
@@ -144,7 +147,7 @@ _owl_rm_mounts() { # rm empties a folder where a disk is attached, but the folde
       held+=("$q"); [[ -d $q ]] && _owl_empty "$q" && bare[$i/$q]=$rest
       if _owl_has '' one-file-system && [[ $rest && $(stat -c %d -- "$q") != $(stat -c %d -- "$p") ]]; then
         for dev in "${found[@]}"; do [[ $dev == "$q"/* ]] && stays[$dev]=1; done
-      elif [[ $rest ]]; then lost+=("$q"); fi
+      elif [[ $rest && -d $q ]]; then lost+=("$q"); fi
       while [[ $rest ]]; do stays[$f$rest]=1; [[ $rest == */* ]] || break; rest=${rest%/*}; done
       stays[${todo[i]}]=1
     done
@@ -152,7 +155,7 @@ _owl_rm_mounts() { # rm empties a folder where a disk is attached, but the folde
   (( ${#bare[@]} )) && { _owl_rm_skips || return; }
   (( ${#stays[@]} )) || return 0
   (( ${#lost[@]} )) && { _owl_list "${lost[@]}"; warn+=("what is on the disk${more_than_one:+s} attached at $f goes too"); }
-  _owl_list "${held[@]}"; if [[ $more_than_one ]]; then note+=("disks or folders are attached at $f, so these stay"); else note+=("$f is where a disk or folder is attached, so it stays"); fi
+  _owl_list "${held[@]}"; if [[ $more_than_one ]]; then note+=("disks or folders are attached at $f, so these stay"); elif [[ -d ${held[0]} ]]; then note+=("$f is where a disk or folder is attached, so it stays"); else note+=("$f is attached from somewhere else, so it stays"); fi
   for f in "${found[@]}"; do [[ ${stays[$f]} ]] || left+=("$f"); done; found=("${left[@]}")
 }
 _owl_rm_skips() { # before 9.0, rm had a bug: when it can't delete an empty folder, it leaves out the file that comes next
