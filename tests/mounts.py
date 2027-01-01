@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What do rm, find -delete, rmdir and mv do to a folder where a disk is attached? Each preview is compared with a real run, in a container with two small disks in memory.
+"""What do rm, find -delete, rmdir, mv and sed -i do to a folder where a disk is attached, or to a file that is? Each preview is compared with a real run, in a container with two small disks in memory and two attached files.
 
     python3 tests/mounts.py                  Debian 13
     python3 tests/mounts.py 12 testing       other systems; the names are in tests/images.py
@@ -29,19 +29,25 @@ CASES = {  # command: a row the preview must have
     'find box/in -xdev -delete': 'folders that still hold other files stay',
     'find box -type d -empty -delete': 'box/blank is where a disk or folder is attached, so it stays',
     'find box/free -delete': '',
+    'find pin -delete': 'disks or folders are attached at pin/file and pin/mine.bak, so these stay',
+    'find pin -name file -delete': 'pin/file is where a disk or folder is attached, so it stays',
+    'sed -i s/o/0/ pin/file pin/free': 'pin/file is attached from somewhere else, so sed cannot replace it and stops there',
+    'sed -i.bak s/o/0/ pin/file': 'pin/file is attached from somewhere else, so sed cannot replace it and stops there',
+    'sed -i.bak s/o/0/ pin/free pin/mine': 'pin/mine.bak is attached from somewhere else, so sed cannot replace it and stops there',
     'rmdir box/free box/blank': 'box/blank is where a disk is attached, so rmdir cannot delete it',
     'mv --no-copy box/f box/in/disk': 'box/in/disk/f is on another disk, so mv will refuse',
     'cp -l box/f box/in/disk': 'box/f is on another disk, so it cannot get a second name there',
     'ln box/f box/in/disk': 'box/f is on another disk, so it cannot get a second name there',
     'mv box/f box/in/disk': '',
 }
-RUN = '''cd /work || exit; echo f > box/f; for f in a b c d e g h; do echo $f > box/$f; done; echo d > box/in/disk/d; mkdir box/free
+RUN = '''cd /work || exit; echo f > box/f; for f in a b c d e g h; do echo $f > box/$f; done; echo d > box/in/disk/d; mkdir box/free; for f in free mine; do echo foo > pin/$f; done
 enable -f /opt/bashowl/bashowl.so bashowl && bashowl on /opt/bashowl/engine.bash
-bashowl explain "$1"; echo ==; BASHOWL_RAW=1; bashowl explain "$1"; echo ==; find box | sort; echo ==; eval "$1" 2>/dev/null; find box 2>/dev/null | sort'''
+bashowl explain "$1"; echo ==; BASHOWL_RAW=1; bashowl explain "$1"; echo ==; find box pin | sort; echo ==; eval "$1" 2>/dev/null; find box pin 2>/dev/null | sort'''
 
 
 def check(system, line, row):
     disks = [x for p in ('in/disk', 'blank') for x in ('--tmpfs', f'/work/box/{p}:mode=777')]
+    disks += [x for p in ('file', 'mine.bak') for x in ('-v', f'{SRC}/commands.txt:/work/pin/{p}:ro,z')]  # a single file can be attached too
     run = subprocess.run([TOOL, 'run', '--rm', '--network', 'none', *disks, '-v', f'{SRC}:/opt/bashowl:ro,z', f'bashowl-test:{system}', 'bash', '--norc', '-c', RUN, 'x', line], capture_output=True, text=True)
     shown, raw, before, after = run.stdout.split('==\n')
     if 'too old for' in shown and '--no-copy' in line:
@@ -50,11 +56,12 @@ def check(system, line, row):
         return f'the row "{row}" is missing: {shown!r}'
     if 'no preview' in shown:
         return ''
+    was = set(before.split())
     said = [l.split('\t') for l in raw.splitlines()]
     gone = {os.path.normpath(l[1]) for l in said if l[0] in ('del', 'move')}
-    new = {os.path.normpath(l[-1]) for l in said if l[0] in ('make', 'move')}
-    before, after = set(before.split()), set(after.split())
-    return '' if (gone, new) == (before - after, after - before) else f'said {gone} gone and {new} new, really {before - after} and {after - before}'
+    new = {os.path.normpath(l[-1]) for l in said if l[0] in ('make', 'move', 'back')} - was
+    after = set(after.split())
+    return '' if (gone, new) == (was - after, after - was) else f'said {gone} gone and {new} new, really {was - after} and {after - was}'
 
 
 bad = 0

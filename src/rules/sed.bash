@@ -62,7 +62,7 @@
 
 _owl_sed() {
   (( $# )) || { last=fail; return; }
-  local f b d l n i at c s t out err code script= in_place= suffix= boxed= late= copy= follow= posix= runs= quits= odd= folder= ask=() how=() text=() files=() backs=() wrote=() reads=() keys=() real=() nl=$'\n'; local -A seen=() is=()
+  local f b d l n i at c s t out err code script= in_place= suffix= boxed= late= copy= follow= posix= runs= quits= odd= folder= ask=() how=() text=() files=() backs=() wrote=() reads=() keys=() real=() mounts=() nl=$'\n'; local -A seen=() is=()
   if ! _owl_getopt 'n/quiet /silent Er/regexp-extended s/separate u/unbuffered z/null-data /zero-terminated b/binary c/copy i::/in-place:: e:/expression: f:/file: l:/line-length: /posix /debug /sandbox /follow-symlinks' "$@"; then
     for f in "${flags[@]}"; do [[ $f == --file=* || $f == --expression=*[wW]* ]] && why="sed may write files before it finds the mistake in its options"; done; return
   fi
@@ -140,6 +140,7 @@ _owl_sed() {
     [[ ${seen[/$b]} ]] && { if (( i < n )); then why="${files[i]} comes up twice here"; else why="${backs[i-n]} comes up twice here"; fi; return; }; seen[/$b]=1
   done
 
+  _owl_load rm && _owl_mounts
   for (( at = 0; at < n; at++ )); do
     f=${files[at]} s=$f
     [[ $follow && ! -e $f ]] && { _owl_hidden "$f" && return; _owl_fails "$f does not exist, so sed stops there"; break; }
@@ -153,8 +154,10 @@ _owl_sed() {
       if [[ ! -d $t || -d $b ]]; then
         if [[ -d $b ]]; then err="$b is a folder"; else err="there is no folder $t for the old version"; fi; _owl_fails "$err, so sed stops there"; break
       fi
+      _owl_mounted "$b" && { _owl_fails "$b is attached from somewhere else, so sed cannot replace it and stops there"; break; }
       [[ $t == "$d" || $(stat -Lc %d -- "$t") == "$(stat -Lc %d -- "$d")" ]] || { why="$t is on another disk"; return; }
     fi
+    _owl_mounted "$f" && { _owl_fails "$f is attached from somewhere else, so sed cannot replace it and stops there"; break; }   # as /etc/hosts in a container
     (( $(stat -Lc %s -- "$f") > 2000000 )) && { why="$f is too big to preview"; return; }
     type -P diff >/dev/null || { why="this needs diff, from the diffutils package"; return; }
     [[ $s == - ]] && s=./-

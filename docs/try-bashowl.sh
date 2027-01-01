@@ -2834,16 +2834,16 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
   fi
   if (( ${#dirs[@]} )); then                                             # a folder only goes once it is empty
     while IFS= read -r -d '' h; do [[ $h =~ ^\ *([0-9]+)\ (.*)$ ]]; h=${BASH_REMATCH[2]}; left[/${h%"${h##*[!/]}"}]=${BASH_REMATCH[1]}; done < <(printf '%s\0' "${dirs[@]/#-/./-}" | command xargs -0 sh -c 'exec find "$@" -mindepth 1 -maxdepth 1 -printf "%H\0"' x 2>/dev/null | command uniq -zc)
-    _owl_load rm && _owl_mounts; mounted=" ${mounts[*]} "
   fi
+  (( ${#list[@]} )) && { _owl_load rm && _owl_mounts; mounted=" ${mounts[*]} "; }
   real=("${list[@]}") list=()
   for p in "${real[@]}"; do
     h=$p; [[ $h == -* ]] && h=./$h; h=${h%"${h##*[!/]}"}
     if [[ ${kind[$p]} == d ]]; then
       if (( ${left[/$h]:-0} )); then [[ $empty_now ]] || stay=1; continue; fi
       [[ ${dot[/$p]} ]] && { last=fail; continue; }
-      if [[ $mounted == *"/${h##*/} "* && " ${mounts[*]} " == *" $(realpath -- "$p") "* ]]; then busy+=("$p"); continue; fi
     fi
+    if [[ $mounted == *"/${h##*/} "* && ${kind[$p]} != l && $mounted == *" $(realpath -- "$p") "* ]]; then busy+=("$p"); continue; fi   # a single file can be attached too
     list+=("$p"); [[ $h == */* ]] && h=${h%/*} && h=/${h%"${h##*[!/]}"} && left[$h]=$(( ${left[$h]:-1} - 1 ))
   done
   [[ $quit && $stay${busy[0]} ]] && { why="-quit after a folder that find cannot delete is not covered yet"; return; }
@@ -4250,6 +4250,9 @@ _owl_mounts() { # where disks and other folders are attached, into mounts
   local p
   while read -r _ _ _ _ p _; do [[ $p != / ]] && { printf -v p %b "$p"; mounts+=("$p"); }; done < /proc/self/mountinfo
 } 2>/dev/null
+_owl_mounted() { # path : is a disk, folder or file attached right there? After _owl_mounts
+  local p=${1%"${1##*[!/]}"}; [[ " ${mounts[*]} " == *"/${p##*/} "* && ! -L $p && " ${mounts[*]} " == *" $(realpath -- "$p") "* ]]
+}
 _owl_rm_mounts() { # rm empties a folder where a disk is attached, but the folder itself stays, and so do the ones around it
   local i m p q f dev left=() held=() lost=() skips=() rest old= more_than_one; local -A stays=() bare=()
   _owl_once "${todo[@]}" || return
@@ -4464,7 +4467,7 @@ cat > "$1/sed.bash" <<'END_OF_THIS_PART' || return
 
 _owl_sed() {
   (( $# )) || { last=fail; return; }
-  local f b d l n i at c s t out err code script= in_place= suffix= boxed= late= copy= follow= posix= runs= quits= odd= folder= ask=() how=() text=() files=() backs=() wrote=() reads=() keys=() real=() nl=$'\n'; local -A seen=() is=()
+  local f b d l n i at c s t out err code script= in_place= suffix= boxed= late= copy= follow= posix= runs= quits= odd= folder= ask=() how=() text=() files=() backs=() wrote=() reads=() keys=() real=() mounts=() nl=$'\n'; local -A seen=() is=()
   if ! _owl_getopt 'n/quiet /silent Er/regexp-extended s/separate u/unbuffered z/null-data /zero-terminated b/binary c/copy i::/in-place:: e:/expression: f:/file: l:/line-length: /posix /debug /sandbox /follow-symlinks' "$@"; then
     for f in "${flags[@]}"; do [[ $f == --file=* || $f == --expression=*[wW]* ]] && why="sed may write files before it finds the mistake in its options"; done; return
   fi
@@ -4542,6 +4545,7 @@ _owl_sed() {
     [[ ${seen[/$b]} ]] && { if (( i < n )); then why="${files[i]} comes up twice here"; else why="${backs[i-n]} comes up twice here"; fi; return; }; seen[/$b]=1
   done
 
+  _owl_load rm && _owl_mounts
   for (( at = 0; at < n; at++ )); do
     f=${files[at]} s=$f
     [[ $follow && ! -e $f ]] && { _owl_hidden "$f" && return; _owl_fails "$f does not exist, so sed stops there"; break; }
@@ -4555,8 +4559,10 @@ _owl_sed() {
       if [[ ! -d $t || -d $b ]]; then
         if [[ -d $b ]]; then err="$b is a folder"; else err="there is no folder $t for the old version"; fi; _owl_fails "$err, so sed stops there"; break
       fi
+      _owl_mounted "$b" && { _owl_fails "$b is attached from somewhere else, so sed cannot replace it and stops there"; break; }
       [[ $t == "$d" || $(stat -Lc %d -- "$t") == "$(stat -Lc %d -- "$d")" ]] || { why="$t is on another disk"; return; }
     fi
+    _owl_mounted "$f" && { _owl_fails "$f is attached from somewhere else, so sed cannot replace it and stops there"; break; }   # as /etc/hosts in a container
     (( $(stat -Lc %s -- "$f") > 2000000 )) && { why="$f is too big to preview"; return; }
     type -P diff >/dev/null || { why="this needs diff, from the diffutils package"; return; }
     [[ $s == - ]] && s=./-

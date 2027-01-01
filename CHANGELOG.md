@@ -55,6 +55,8 @@ Wrong previews that are fixed:
 - `touch .//new` said that it creates /new. The row now names the file without the slash.
 - `rm -r folder` where a disk is attached inside: the preview showed the folder as gone. It stays, and rm ends with an error. In Ubuntu 22.04
   rm also has a bug there and leaves out the file after an empty disk. The preview says which one.
+- `find -delete` and `sed -i` with a single file that is attached from somewhere else, such as /etc/hosts in a container. Both previews showed
+  it as gone or changed, but it stays.
 - `rm -rf ~` and `rm -rf /etc`, typed by an ordinary user, said only "no preview". The warning that this is your home or a system folder now
   stands above it.
 - `tar xf a.tar --backup` got the name of the old file wrong when the archive had numbered backups in it. It now gets "no preview".

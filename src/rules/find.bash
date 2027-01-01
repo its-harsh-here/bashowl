@@ -168,16 +168,16 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
   fi
   if (( ${#dirs[@]} )); then                                             # a folder only goes once it is empty
     while IFS= read -r -d '' h; do [[ $h =~ ^\ *([0-9]+)\ (.*)$ ]]; h=${BASH_REMATCH[2]}; left[/${h%"${h##*[!/]}"}]=${BASH_REMATCH[1]}; done < <(printf '%s\0' "${dirs[@]/#-/./-}" | command xargs -0 sh -c 'exec find "$@" -mindepth 1 -maxdepth 1 -printf "%H\0"' x 2>/dev/null | command uniq -zc)
-    _owl_load rm && _owl_mounts; mounted=" ${mounts[*]} "
   fi
+  (( ${#list[@]} )) && { _owl_load rm && _owl_mounts; mounted=" ${mounts[*]} "; }
   real=("${list[@]}") list=()
   for p in "${real[@]}"; do
     h=$p; [[ $h == -* ]] && h=./$h; h=${h%"${h##*[!/]}"}
     if [[ ${kind[$p]} == d ]]; then
       if (( ${left[/$h]:-0} )); then [[ $empty_now ]] || stay=1; continue; fi
       [[ ${dot[/$p]} ]] && { last=fail; continue; }
-      if [[ $mounted == *"/${h##*/} "* && " ${mounts[*]} " == *" $(realpath -- "$p") "* ]]; then busy+=("$p"); continue; fi
     fi
+    if [[ $mounted == *"/${h##*/} "* && ${kind[$p]} != l && $mounted == *" $(realpath -- "$p") "* ]]; then busy+=("$p"); continue; fi   # a single file can be attached too
     list+=("$p"); [[ $h == */* ]] && h=${h%/*} && h=/${h%"${h##*[!/]}"} && left[$h]=$(( ${left[$h]:-1} - 1 ))
   done
   [[ $quit && $stay${busy[0]} ]] && { why="-quit after a folder that find cannot delete is not covered yet"; return; }

@@ -129,6 +129,9 @@ _owl_mounts() { # where disks and other folders are attached, into mounts
   local p
   while read -r _ _ _ _ p _; do [[ $p != / ]] && { printf -v p %b "$p"; mounts+=("$p"); }; done < /proc/self/mountinfo
 } 2>/dev/null
+_owl_mounted() { # path : is a disk, folder or file attached right there? After _owl_mounts
+  local p=${1%"${1##*[!/]}"}; [[ " ${mounts[*]} " == *"/${p##*/} "* && ! -L $p && " ${mounts[*]} " == *" $(realpath -- "$p") "* ]]
+}
 _owl_rm_mounts() { # rm empties a folder where a disk is attached, but the folder itself stays, and so do the ones around it
   local i m p q f dev left=() held=() lost=() skips=() rest old= more_than_one; local -A stays=() bare=()
   _owl_once "${todo[@]}" || return
