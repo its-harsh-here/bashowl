@@ -77,7 +77,7 @@ This box is never ticked for good. It comes back with each version.
   Check: `make check` runs them, and changing one expected line makes it fail.
 - [x] One list holds all commands with kind and status: `src/commands.txt`. docs/coverage.md and the number in the README are made from it.
   Check: `make check` fails when either of them is out of date.
-- [ ] Silence means "this changes nothing". For a command that changes things and has no preview yet, one dim line says so, and
+- [x] Silence means "this changes nothing". For a command that changes things and has no preview yet, one dim line says so, and
   also for a command that isn't in our list. For one that runs other code, one line says what would run.
   Check: in a real terminal, every command in docs/coverage.md that is not kind 4 shows a line, and so does one that isn't
   in it, such as `aws`. `ls`, `cat` and `grep` show none.

@@ -56,6 +56,7 @@ case(
     and 'alive' in t.lines(),
 )
 case('IFS=:', "IFS=:; z=draft.txt:app.log;", 'cp $z build', 'creates 2 files: build/draft.txt  build/app.log')
+case('nocasematch', 'shopt -s nocasematch;', 'hostname -F x', 'no preview for hostname yet')
 case('nullglob', 'shopt -s nullglob;')
 case('failglob', 'shopt -s failglob;')
 case(
@@ -133,7 +134,7 @@ case(
 
 def copy():  # the program in a folder of its own, where a test can change it
     to = tempfile.mkdtemp(dir=deb + live.own(deb))
-    for f in ('bashowl.so', 'engine.bash', 'bashowl.bash'):
+    for f in ('bashowl.so', 'engine.bash', 'commands.txt', 'bashowl.bash'):
         shutil.copy(f'{live.SRC}/{f}', to)
     shutil.copytree(live.SRC + '/rules', to + '/rules')
     return to, to[len(deb) :]
@@ -177,6 +178,11 @@ t = live.T(C, deb)
 t.send('\x1b[200~mv draft.txt notes.txt\x1b[201~')
 t.pump(0.4)
 res.append(('pasted text is previewed', 'overwrites 1 file' in t.text()))
+t.close()
+t = live.T(C, deb)
+t.send('\x1b[200~cp draft.txt new\nmv app.log x\x1b[201~')
+t.pump(0.4)
+res.append(('two pasted lines are not read as one', 'no preview: more than one line' in t.text() and 'creates' not in t.text()))
 t.close()
 t = live.T(C, deb)
 t.send('mv draft.txt notes.txt')

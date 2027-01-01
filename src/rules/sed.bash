@@ -23,6 +23,8 @@
 #     - port=80
 #   $ sed -i s/nothing/x/ app.conf
 #   $ sed s/old/new/ app.conf
+#   $ sed 's/old/new/w c.log' app.conf
+#   no preview: the script may touch other files or run commands
 #   $ sed -i s/a/b/ nofile
 #   nofile does not exist
 #   $ sed -i s/a/b/ old
@@ -52,7 +54,9 @@ _owl_sed() {
     done
   done
   [[ $script ]] || { opts+=(-e "${files[0]}"); script=${#files[@]} files=("${files[@]:1}"); }    # without -e the first name is the script, read after all options
-  [[ $in_place ]] || { last=unknown; return; }; [[ $script ]] && (( ${#files[@]} )) || return
+  [[ $in_place ]] || { # without -i, only w and e in the script can change something
+    last=unknown; [[ "${opts[*]}" == *[wWe]* && $(LC_ALL=C sed --sandbox "${opts[@]}" </dev/null 2>&1) == *sandbox* ]] && why="the script may touch other files or run commands"; return
+  }; [[ $script ]] && (( ${#files[@]} )) || return
   [[ $suffix == *[*/]* ]] && { why="a backup name with * or / is not covered yet"; return; }
   sed --sandbox "${opts[@]}" </dev/null &>/dev/null || { why="sed would report an error, or the script touches other files"; return; }
   for f in "${opts[@]}"; do                                              # q and Q end sed for the files after this one too

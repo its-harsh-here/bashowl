@@ -217,7 +217,7 @@ def compare(a, b, rows=40):
 def install(deb):
     if deb:
         os.makedirs(deb + '/opt/owl', exist_ok=True)
-        for f in ('bashowl.so', 'engine.bash', 'bashowl.bash'):
+        for f in ('bashowl.so', 'engine.bash', 'commands.txt', 'bashowl.bash'):
             shutil.copy(f'{SRC}/{f}', deb + '/opt/owl')
         shutil.copytree(SRC + '/rules', deb + '/opt/owl/rules', dirs_exist_ok=True)
 
@@ -473,6 +473,24 @@ if __name__ == '__main__':
     t.type('zap app.log')
     t.pump(0.2)
     ok.append(('sees through aliases', '777 lets every user' in t.text()))
+    t.clear()
+    below = lambda: [x for x in t.lines()[1:] if x]
+    for what, keys, want in (
+        ('a name that is not finished shows nothing', 'no-such-to', []),
+        ('once it is, a line says that there is no preview', 'ol x', ["  bashowl doesn't know no-such-tool, so it can't say what this does"]),
+        ('a whole command shows its line before the space', 'reboot', ['  no preview for reboot yet']),
+        ('the same behind sudo, which never runs', 'sudo apt remove vim', ['  no preview for apt yet']),
+        ('a script', './install.sh', []),  # it isn't there, so this may still grow
+        ('a script with words after it', './install.sh --now', ["  runs ./install.sh, and bashowl can't look inside"]),
+        ('ls stays silent', 'ls -la', []),
+    ):
+        if not what.startswith('once'):
+            t.clear()
+            t.send('\x0c')
+            t.pump(0.1)
+        t.type(keys)
+        t.pump(0.25)
+        ok.append((what, below() == want))
     t.clear()
     long = 'cp app.log ' + '/'.join(['averyveryverylongfoldername'] * 6)
     t.type(long, 0.004)

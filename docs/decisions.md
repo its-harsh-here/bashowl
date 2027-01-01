@@ -143,3 +143,16 @@ One line for each choice, newest last.
 - `cp -u -p` onto a disk that may keep less exact times gets no preview when the times are less than 3 seconds apart.
 - tests/mounts.py is a test of its own, because attached disks need other containers than the random tests.
 - `cp` and `install` warn when a program loses its setuid bit, as `truncate` and `chown` do. With `cp -p` they don't, because the copy then gets the permissions of the source.
+- A command without a preview gets a line of its own, `blind`, and not `why`, so that `rm a; aws x` still shows what `rm` deletes.
+- A command in the list says "no preview for apt yet", and one that isn't says that bashowl doesn't know it, so that people can tell the two apart.
+- The plugin reads src/commands.txt itself when a terminal opens, so the list decides and no second one can differ. `bashowl kind NAME` asks it from the engine.
+- A use that only reads, such as `date` or `systemctl status`, stays silent, because a line under every second command would teach people to ignore it. `_owl_reads` lists what is allowed, never what is forbidden.
+- A name that doesn't exist shows no line while it is the last word and has no space after it: it is just not finished, and entered like this it does nothing.
+- `nice ls`, `watch ls` and `xargs grep x` stay silent, because what they run only reads. What else stands behind such a command is named, and looked into with 0.5.
+- `awk` stays silent unless its program has `>`, `|`, `@` or `system` in it, because most programs only print. `$1 > 5` therefore shows a line that isn't needed.
+- `$(...)` in a harmless command shows a line, also for `$(date)`. Looking inside comes with 0.5.
+- Your own function shows a line, also when it has the name of a harmless command.
+- A path such as `./mv` is another program than `mv`, unless it leads to a system folder such as /usr/bin.
+- With `<<`, the first line is judged like any other, because the text after it only becomes input. Several lines at once, pasted or from the history, get "no preview".
+- After `git`, a word that is still being typed shows a line only when `git --list-cmds` knows it. That only prints names.
+- `vim` is in the list, because vim.tiny is and most people type the other name.

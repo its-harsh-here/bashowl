@@ -9,7 +9,7 @@ make check
 
 `make check` makes up 1,000 random commands, asks for each preview, really runs the command in a scratch folder under
 `/tmp`, and compares. It takes about 15 seconds and never deletes anything. First it compares the examples
-in the rules with what bashowl shows, asks for a preview with every option the rules list, and checks that the lists are
+in the rules with what bashowl shows, looks whether every command that isn't harmless shows a line, asks for a preview with every option the rules list, and checks that the lists are
 up to date and that `bashowl help` and the manual page, `src/bashowl.1`, name every setting and command. The list of commands with a preview gets into both by itself.
 
 ## The five kinds of commands
@@ -83,6 +83,9 @@ read only when somebody types that command. Here is how `tee` was added:
    Permissions are checked for you afterwards, in `_owl_allowed` in `src/engine.bash`. If your command puts a new file in the place of an
    old one, as `mv` does, instead of writing into it, set `needs=folder`, or `swap[path]=1` for just that file, and if only the owner of a file may do it, as with `shred`, `needs=owner`. When your function has checked by itself that every file in `chg` may be changed, as `chmod` does, set `needs=checked`. For more, add a function `_owl_tee_allowed`; `rm` has one.
 
+   When the command does something you can't preview, call `_owl_blind "no preview for tee with that yet"`. Returning without a word says
+   "this changes nothing", so do that only when it is true.
+
 3. **Teach the test** to make up such commands: add a part to `one_cmd()` in `tests/truth.py`. `options()` picks options, `names()` picks files,
    often the same one twice or a folder with what is in it, and `mix()` puts them in any order. Include the odd cases: files that
    aren't there, folders, names with spaces, variables, wildcards. When you fix a wrong preview, add its command to `KNOWN` there. If your command can write the same text a file already has,
@@ -90,6 +93,9 @@ read only when somebody types that command. Here is how `tee` was added:
 
 4. **Run** `make check` until it passes several times. Then see it for yourself: `make try && bash docs/try-bashowl.sh` opens
    a practice shell with your version.
+
+   If its line in `_owl_reads` in `src/engine.bash` says which uses only read, remove that line: your rule now decides this. `python3 tests/lines.py`
+   then still checks them.
 
 5. **Change its line** in `src/commands.txt`, the one list of all commands: "no" becomes "partly", and the note says what is missing. Then run
    `make lists`. It writes the tables in docs/coverage.md and the numbers in the README, and `make check` fails when you forget it.
@@ -130,6 +136,12 @@ A pull request may cover less than this. `src/commands.txt` says "partly" until 
 - It also works behind sudo, in a pipe, after `cd`, through an alias and in a root shell.
 - It takes under 20 ms in a normal folder, and under 300 ms in a folder with 100,000 files or when it asks another tool.
 
+## When a harmless use shows a line
+
+A command without a rule shows a line, unless `_owl_reads` in `src/engine.bash` knows that this use only reads, as with `date` or `systemctl status`.
+To add one, allow exactly the options that read, not all but the bad ones. Then add the use to `READS` in `tests/lines.py`, and some that look like
+it but change something to `LINES`.
+
 ## Two rules
 
 - **Never run what the user is typing**, and never expand anything that could run code.
@@ -138,7 +150,7 @@ A pull request may cover less than this. `src/commands.txt` says "partly" until 
 ## How it works
 
 `src/bashowl.c` is a plugin that bash loads into itself. It hooks into readline, the part of bash that draws the line
-you type. When the line starts with a command it knows, it makes a copy of your shell in the background. In that copy,
+you type. Unless the line is one command that only reads, it makes a copy of your shell in the background. In that copy,
 `src/engine.bash` is loaded, reads the line, reads the rules of the commands in it, looks at the files, and sends back up to seven rows of text. The plugin draws them under
 the line and removes them when you press Enter. Typing never waits for any of this.
 

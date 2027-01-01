@@ -196,7 +196,7 @@ envsubst             4 yes    gettext-base
 eqn                  4 yes    groff-base
 eval                 5 no     built-in             makes later parts of the line "no preview"
 ex                   5 no     vim-tiny             an editor: what changes is decided inside it
-exec                 5 no     built-in             a line that starts with it shows nothing
+exec                 5 no     built-in             makes later parts of the line "no preview"
 exicyclog            1 no     exim4-base*
 exigrep              4 yes    exim4-base*
 exim                 5 no     exim4-daemon-light*
@@ -842,6 +842,7 @@ unzip                1 no     unzip
 unzstd               1 no     zstd
 update-grub          1 no     grub2-common
 update-initramfs     1 no     initramfs-tools
+vim                  5 no     vim                  an editor: what changes is decided inside it
 visudo               5 no     sudo
 zip                  1 no     zip
 zstd                 1 no     zstd

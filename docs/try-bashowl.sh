@@ -73,6 +73,7 @@ extern void *make_new_array_variable(char *), *bind_array_element(void *, intmax
 extern int parse_and_execute(char *, const char *, int), subshell_environment;
 extern void without_job_control(void), restore_original_signals(void), setifs(void *);
 extern int change_flag(int, int), function_trace_mode, error_trace_mode, unbound_vars_is_error, place_keywords_in_env;
+extern void *find_function(const char *);
 extern void *shell_variables, *global_variables, *find_variable(const char *), *bind_variable(const char *, char *, int);
 extern int variable_context;
 extern char *get_string_value(const char *);
@@ -89,6 +90,7 @@ extern WORD_LIST *make_word_list(WORD_DESC *, WORD_LIST *), *expand_words(WORD_L
 static int enabled, job = -1, nrows, stale, drawn, strict;
 static pid_t worker;
 static char *home, *source, *engine, *commands;    /* the folder of engine.bash, its path and its text, and the commands that have a rule: /cp/mv/rm/ */
+static char *kinds;                                /* every command in commands.txt with its kind: /ls 4/mv 1/ */
 static struct stat seen;                           /* engine.bash as it was when we read it */
 static char row[ROWS][ROW_BYTES], tint[ROWS], *last, inbox[65536];
 static size_t have;
@@ -111,12 +113,30 @@ static char *resolve(const char *line) {
 
 static int is_rule(const struct dirent *e) { size_t n = strlen(e->d_name); return n > 5 && *e->d_name != '.' && !strcmp(e->d_name + n - 5, ".bash"); }
 
-/* Reads engine.bash, and the names of the rules in the folder next to it. Only the copies of the shell run any of it, so that its
+/* Keeps the name and the kind from each line of commands.txt. */
+static char *read_kinds(const char *dir) {
+  char *path = NULL, *line = NULL, *list = NULL, *end; size_t room = 0, size = 0, n; int any = 0; FILE *f = NULL, *out;
+  if (asprintf(&path, "%s/commands.txt", dir) > 0) { f = fopen(path, "re"); free(path); }
+  if (!f) return NULL;
+  if ((out = open_memstream(&list, &size))) {
+    fputc('/', out);
+    while (getline(&line, &room, f) > 0) {          /* no sscanf: a plugin built with a new C library would then not load on an older system */
+      n = strcspn(line, " "); end = line + n + strspn(line + n, " ");
+      if (*line != '#' && n && *end >= '1' && *end <= '5') { fprintf(out, "%.*s %c/", (int)n, line, *end); any = 1; }
+    }
+    fclose(out);
+  }
+  free(line); fclose(f);
+  if (!any) { free(list); return NULL; }
+  return list;
+}
+
+/* Reads engine.bash, commands.txt, and the names of the rules in the folder next to it. Only the copies of the shell run any of it, so that its
  * functions never show up in the real one, and a copy opens only the rules it needs. The folder is kept as a full path: with a
  * relative one, "cd" would lead to the rules of somebody else. */
 static int read_engine(const char *path) {
   const char *name = strrchr(path, '/'); char *dir = name ? strndup(path, name - path + 1) : strdup("./"), *full = realpath(dir, NULL);
-  char *where = NULL, *file = NULL, *text = NULL, *list = NULL; size_t room = 0, size = 0; ssize_t n = -1; int i, rules = 0;
+  char *where = NULL, *file = NULL, *text = NULL, *list = NULL, *all = NULL; size_t room = 0, size = 0; ssize_t n = -1; int i, rules = 0;
   struct stat st; struct dirent **e = NULL; FILE *f, *out;
   name = name ? name + 1 : path;
   if (full && asprintf(&file, "%s/%s", full, name) > 0 && (f = fopen(file, "re"))) {
@@ -131,9 +151,10 @@ static int read_engine(const char *path) {
   }
   for (i = 0; i < rules; i++) free(e[i]);
   free(e); free(dir); free(where);
-  if (!size) { free(full); free(file); free(text); free(list); return 0; }
-  free(home); free(source); free(engine); free(commands);
-  home = full; source = file; engine = text; commands = list; seen = st;
+  if (size) all = read_kinds(full);
+  if (!all) { free(full); free(file); free(text); free(list); return 0; }
+  free(home); free(source); free(engine); free(commands); free(kinds);
+  kinds = all; home = full; source = file; engine = text; commands = list; seen = st;
   return 1;
 }
 
@@ -143,25 +164,23 @@ static int outdated(void) {
   return stat(source, &st) || st.st_ino != seen.st_ino || st.st_size != seen.st_size || st.st_mtim.tv_sec != seen.st_mtim.tv_sec || st.st_mtim.tv_nsec != seen.st_mtim.tv_nsec;
 }
 
-/* Cheap check, so that most lines never start a worker at all. */
-static int listed(const char *w, size_t len) {
-  char name[NAME_MAX + 3];
-  if (!len || len > NAME_MAX) return 0;
-  snprintf(name, sizeof name, "/%.*s/", (int)len, w);
-  return strstr(commands, name) != NULL;
+/* The kind of a command, as in commands.txt, or 0 for one that is not in it. */
+static int kind_of(const char *w, size_t len) {
+  char name[NAME_MAX + 3]; const char *at;
+  if (!kinds || !len || len > NAME_MAX || memchr(w, '/', len) || memchr(w, ' ', len)) return 0;
+  snprintf(name, sizeof name, "/%.*s ", (int)len, w);
+  return (at = strstr(kinds, name)) ? at[len + 2] - '0' : 0;
 }
 
+/* Cheap check, so that most lines never start a worker at all: one command that only reads, with nothing in the line that could do more. */
 static int worth_a_look(const char *s) {
-  if (strchr(s, '>')) return 1;
-  while (commands && *s) {
-    size_t n; const char *slash, *w;
-    s += strspn(s, " \t;&|(\\");
-    n = strcspn(s, " \t;&|()");
-    for (w = s, slash = s; slash < s + n; slash++) if (*slash == '/') w = slash + 1;
-    if (s[n] && listed(w, s + n - w)) return 1;
-    s += n; if (*s) s++;
-  }
-  return 0;
+  char name[NAME_MAX + 1]; size_t n;
+  s += strspn(s, " \t");
+  if (!*s) return 0;
+  n = strcspn(s, " \t");
+  if (n > NAME_MAX || strpbrk(s, ";&|<>()`\n") || strstr(s, "${") || kind_of(s, n) != 4) return 1;
+  snprintf(name, sizeof name, "%.*s", (int)n, s);
+  return find_function(name) || strstr("/file/jobs/less/ss/", name);    /* these four can do more with some options */
 }
 
 static int name_char(int c) { return c == '_' || (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z'); }
@@ -204,6 +223,29 @@ static int vet(const char *w, char *blank, size_t room) {
   return quote ? 2 : 0;
 }
 
+/* Would bash run a command while it reads this word, as with $(...), `...` or <(...)? When in doubt, yes. */
+static int runs_code(const char *w) {
+  int quote = 0; const char *s, *e;
+  for (s = w; *s; s++) {
+    if (quote == '\'') { if (*s == '\'') quote = 0; continue; }
+    if (quote == 'C') { if (*s == '\\' && s[1]) s++; else if (*s == '\'') quote = 0; continue; }
+    if (*s == '\\') { if (!*++s) break; continue; }
+    if (*s == '"') { quote = quote ? 0 : '"'; continue; }
+    if (!quote && *s == '\'') { quote = '\''; continue; }
+    if (*s == '`' || (*s == '@' && s[1] == 'P' && s[2] == '}')) return 1;
+    if (!quote && (*s == '<' || *s == '>') && s[1] == '(') return 1;
+    if (!quote && *s == '$' && s[1] == '\'') { quote = 'C'; s++; continue; }
+    if (*s == '$' && s[1] == '(') {
+      int open = 1;
+      if (s[2] != '(') return 1;
+      for (e = s + 3; *e && open; e++) open += (*e == '(') - (*e == ')');   /* $((a b) c) is a command, and $((1 + 2)) a sum */
+      if (*e && *e != ')') return 1;
+      s += 2;
+    }
+  }
+  return 0;
+}
+
 /* Could this name, far down a long list, change the answer? An option can, and so can a name that ends with a slash, . or ..,
    the top of the system and what is right below it, and the home folder. */
 static int matters(const char *s) {
@@ -234,15 +276,28 @@ static int expand(const char *word, const char *before) {
 
 static int decline(const char *why) { printf("%sno preview: %s%s\n", find_variable("OWL_PLAIN") ? "" : "d\t", why, find_variable("OWL_PLAIN") ? "" : "\n="); fflush(stdout); return 0; }
 
+/* history_tokenize makes two words of $((1+2)), the second one a bracket. Puts that back on the first, if it stands right behind it in the line. */
+static int join(char **t, long i, const char *line, void *words, long at) {
+  const char *s; int open = 0; char *whole;
+  for (s = t[i - 1]; *s; s++) open += (*s == '(') - (*s == ')');
+  if (open != 1 || !strstr(t[i - 1], "$((") || asprintf(&whole, "%s)", t[i - 1]) < 0) return 0;
+  if (!strstr(line, whole)) { free(whole); return 0; }
+  t[i - 1] = t[i] = whole; bind_array_element(words, at - 1, whole, 0);
+  return 1;
+}
+
 /* Runs in the copy. The copy must never run the user's traps, or trip over options such as "set -e". */
 static int run_engine(const char *line) {
-  static const char off[] = "euxv"; char **t = history_tokenize(line); long i;
+  static const char off[] = "euxv"; char **t = history_tokenize(line); const char *c; long i, at = 0, lines = 0;
   function_trace_mode = error_trace_mode = 0;       /* so that the next line drops every trap */
   restore_original_signals(); without_job_control(); subshell_environment = 0x8;
   strict = unbound_vars_is_error; expand_aliases = 0;   /* aliases in the line are already resolved; ours must not change */
   for (i = 0; off[i]; i++) change_flag(off[i], '+');
   void *words = make_new_array_variable(copy("OWL_TOK"));
-  for (i = 0; t && t[i]; i++) bind_array_element(words, i, t[i], 0);
+  for (i = 0; t && t[i]; i++) if (strcmp(t[i], ")") || !i || !join(t, i, line, words, at)) bind_array_element(words, at++, t[i], 0);
+  for (c = line + strspn(line, " \t\n"); *c; c++) if (*c == '\n' && c[strspn(c, " \t\n")]) lines++;
+  for (i = 0; t && t[i]; i++) for (c = t[i]; *c; c++) if (*c == '\n') lines--;
+  if (lines > 0) return decline("more than one line is not covered yet");   /* history_tokenize drops the line breaks between words */
   if (place_keywords_in_env) return decline("set -k is on");   /* it takes x=y away from the command, wherever it stands */
   if (!engine) return decline("bashowl has not been switched on here");
   if (outdated()) return decline("bashowl was updated or removed, so open a new terminal");
@@ -273,6 +328,7 @@ static void start(const char *line) {
     if (p[0] > 2) close(p[0]);
     if (p[1] > 2) close(p[1]);
     if (null > 2) close(null);
+    if (*line && !strchr(" \t", line[strlen(line) - 1])) bind_variable("OWL_OPEN", "1", 0);   /* the last word may still grow */
     run_engine(line);
     _exit(0);
   }
@@ -464,12 +520,18 @@ static void show_help(void) {
 static int say(WORD_LIST *args) {
   const char *verb = args ? args->word->word : "status";
   if (!strcmp(verb, "on") && args->next && !read_engine(args->next->word->word)) {
-    fprintf(stderr, "bashowl stays off: %s or the folder rules next to it is missing or damaged\n", args->next->word->word); return 1;
+    fprintf(stderr, "bashowl stays off: %s, commands.txt or the folder rules next to it is missing or damaged\n", args->next->word->word); return 1;
   }
   if (!strcmp(verb, "on")) { rl_getc_function = on_wait; rl_deprep_term_function = on_finish; enabled = 1; return 0; }
   if (!strcmp(verb, "off")) { off(); return 0; }
   if (!strcmp(verb, "status")) { printf("bashowl is %s\n", !enabled ? "off" : ble() ? "on, but can't show anything while ble.sh draws the line" : "on"); return 0; }
   if (!strcmp(verb, "expand") && args->next) return expand(args->next->word->word, args->next->next ? args->next->next->word->word : NULL);   /* used by the engine */
+  if (!strcmp(verb, "kind") && args->next) return kind_of(args->next->word->word, strlen(args->next->word->word));   /* and these two */
+  if (!strcmp(verb, "runs")) {
+    void *reply = find_variable("reply");
+    for (args = args->next; args && reply; args = args->next) if (runs_code(args->word->word)) { bind_array_element(reply, 0, args->word->word, 0); return 0; }
+    return 1;
+  }
   if (!strcmp(verb, "explain") && args->next && !args->next->next) {    /* without quotes only the first word would be looked at */
     char *line = resolve(args->next->word->word); pid_t kid; int st = 1; sigset_t child, before;
     sigemptyset(&child); sigaddset(&child, SIGCHLD);
@@ -505,6 +567,7 @@ file_engine() { cat <<'END_OF_THIS_PART'
 # The rule that matters most: when unsure, say "no preview". A wrong preview is worse than none.
 
 # The plugin also says where this file is, in OWL_HOME, and which commands have a rule, in OWL_COMMANDS: /cp/mv/rm/
+# "bashowl kind NAME" ends with the kind of a command, as in commands.txt, or with 0. OWL_OPEN is set while the last word may still grow.
 [[ $BASHOWL_LIMIT =~ ^[1-9][0-9]{0,8}$ ]] || BASHOWL_LIMIT=5000      # stop counting after this many files
 
 # ---- 1. Reading words -----------------------------------------------------------------------------
@@ -671,6 +734,9 @@ _owl_environment() { # name : what the command finds under this name in its envi
 }
 
 _owl_fails() { note+=("$1"); last=fail; }                              # the command would end with an error
+_owl_blind() { # sentence : this part of the line has no preview, but the others may have one
+  local b; for b in "${blind[@]}"; do [[ $b == "$1" ]] && return; done; blind+=("$1")
+}
 _owl_hidden() { # a name that seems not to be there: or may you only not look? Then nobody knows
   local d=$1; while [[ ! -e $d && $d == */* ]]; do d=${d%/*}; [[ -d ${d:-/} && ! -x ${d:-/} ]] && { why="you may not look inside ${d:-/}"; return; }; done
   return 1
@@ -760,24 +826,190 @@ _owl_allowed() {
   done
 }
 
-# ---- 3. Walking the line --------------------------------------------------------------------------------
+# ---- 3. Commands without a rule -------------------------------------------------------------------------
+# Silence means "this changes nothing". So each of these gets one line, unless it only reads.
+
+_owl_plainly() { # words... : what they stand for, into plain. A word that nobody can know in advance stays as it is, and sets unsure
+  local w; plain=() unsure=
+  for w in "$@"; do
+    if _owl_expand "$w"; then plain+=("${reply[@]}"); elif [[ $why == quiet ]]; then return 1; else why= unsure=1 plain+=("$w"); fi
+  done
+}
+# May each word of plain stand in a command that only reads? one: a pattern for words that are fine alone. two: for options that always
+# take the next word with them. most: how many names there may be. Any other word may mean a change.
+_owl_fits() {
+  local i w names=0
+  for (( i = 0; i < ${#plain[@]}; i++ )); do
+    w=${plain[i]}
+    if [[ $two && $w == @($two) ]]; then (( ++i )); elif [[ $w == @($one) ]]; then [[ $w == -* ]] || (( ++names )); else return 1; fi
+  done
+  (( names <= ${most:-names} ))
+}
+
+# Commands that can change something, used in a way that doesn't. Each line allows only what is sure to read, so one that is missing here
+# shows a line too many, and never one too few. A command with a rule needs no line here; git's rule asks for its own.
+_owl_reads() {
+  local one='!(-*)' two= most= all="${plain[*]}"
+  [[ $unsure ]] && return 1
+  [[ $all == --@(version|help) && $cmd == @(bash|perl|python|python3*|pip|npm|make|cargo|docker|podman|curl|wget|psql|sqlite3|mysql|mariadb|rsync|zstd|xz|gzip|nano|apt|apt-get|dpkg|systemctl|patch|parted|awk|mawk|git) ]] && return
+  [[ $cmd:$all == @(python*:-V|perl:-v|npm:-v|curl:-V|ssh:-V) ]] && return
+  case $cmd in
+    sort) one='!(-*)|-*([bcCdfghiMnrRsuVz])?([kt]?*)|--@(reverse|unique|numeric-sort|general-numeric-sort|human-numeric-sort|version-sort|month-sort|random-sort|ignore-case|ignore-leading-blanks|dictionary-order|stable|zero-terminated|check|key=*|field-separator=*)'
+      two='-*([bcCdfghiMnrRsuVz])[kt]|--key|--field-separator'; _owl_fits ;;
+    uniq) one='!(-*)|-+([cdDiuz])|-[fsw]?*|--@(count|repeated|unique|ignore-case|zero-terminated|skip-fields=*|skip-chars=*|check-chars=*)' two='-[fsw]' most=1; _owl_fits ;;
+    shuf) one='!(-*)|-+([erz])|-[ni]?*|--@(echo|repeat|zero-terminated|head-count=*|input-range=*)' two='-[ni]'; _owl_fits ;;
+    awk | mawk | nawk) # the program may write with > or |, and run commands with system(). @ calls a function by a name made up on the way
+      one='!(-*|*[>|@]*|*system*)|-F?*' two='-[Fv]'; _owl_fits ;;
+    sdiff | wipefs) _owl_fits ;;                                       # without options, wipefs lists what it finds
+    date) one='+*|-[uR]|-I*|-[dr]?*|--@(utc|universal|rfc-email|iso-8601*|rfc-3339=*|date=*|reference=*)' two='-?(u)[dr]|--date|--reference'; _owl_fits ;;
+    hostname) one='-[aAdfiIsy]'; _owl_fits ;;
+    domainname | nisdomainname | ypdomainname | zramctl) [[ ! $all ]] ;;
+    localectl | timedatectl | hostnamectl) [[ $all == ?(status|show|list-*) ]] ;;
+    loginctl) [[ $all == ?(@(list-|show-|session-status|user-status|seat-status)*) ]] ;;
+    networkctl) [[ $all =~ ^((list|status|lldp)(\ .*)?)?$ ]] ;;
+    stty) [[ $all == ?(-a|-g|size|speed) ]] ;;
+    history) [[ $all == *([0-9]) ]] ;;
+    mount) [[ $all == ?(-l) ]] ;;
+    swapon) [[ $all == ?(-s|--show*|--summary) ]] ;;
+    losetup) [[ $all == ?(-a|-l|--all|--list) ]] ;;
+    hwclock) [[ $all == ?(-r|--show) ]] ;;
+    dmesg) one='-+([deHkLPrStTuwWx])|-[lf]?*|--@(ctime|human|follow|follow-new|kernel|userspace|decode|reltime|notime|nopager|raw|color|color=*|level=*|facility=*|since=*|until=*)' two='-[lf]|--@(level|facility|since|until)'; _owl_fits ;;
+    ip) [[ $all =~ ^(-(4|6|s|d|br|brief|c|color|o|j|p)\ )*((a|addr|address|l|link|r|ro|route|n|neigh|neighbour|ru|rule|netns)(\ (show|list|ls|lst)(\ .*)?)?|(r|ro|route)\ get\ [^\ ]+)$ ]] ;;
+    bridge | tc) [[ $all =~ ^[a-z]+\ (show|list|ls)(\ .*)?$ ]] ;;
+    systemctl) [[ $all =~ ^((--(user|system|no-pager|all|full|failed|type=[a-z,]+|state=[a-z,]+)|-a|-l)(\ |$))*((status|show|cat|help|is-active|is-enabled|is-failed|is-system-running|list-[a-z-]+|get-default|show-environment)(\ .*)?)?$ ]] ;;
+    service) [[ $all == --status-all || $all =~ ^[^\ -][^\ ]*\ status$ ]] ;;
+    journalctl) # the number after -n is optional, so the next word may be an option
+      one='!(-*)|-+([abefknqrx])|-[nbopu]?*|--@(since=*|until=*|unit=*|user-unit=*|lines=*|boot=*|output=*|priority=*|grep=*|no-pager|follow|dmesg|reverse|user|system|disk-usage|list-boots|utc|no-hostname|catalog|all|full)'
+      two='-*([abefkqrx])[opuSUgt]|--@(since|until|unit|user-unit|output|priority|grep|identifier)'; _owl_fits ;;
+    apt) one='!(-*)|-a|--@(installed|upgradable|upgradeable|all-versions|names-only|full)'; [[ ${plain[0]} == @(list|show|search|policy|depends|rdepends) ]] && _owl_fits ;;
+    apt-mark) [[ $all =~ ^show(auto|manual|hold|held|install|remove|purge)(\ [^\ -][^\ ]*)*$ ]] ;;
+    dpkg) [[ $all =~ ^(-[lLsSpCVIc]|--(list|listfiles|status|search|print-avail|audit|verify|info|contents|get-selections|print-architecture|print-foreign-architectures|compare-versions))(\ .*)?$ ]] ;;
+    dpkg-deb) [[ $all =~ ^(-[cIfW]|--(contents|info|field|show))(\ .*)?$ ]] ;;
+    update-alternatives) [[ $all =~ ^--(list|display|query|get-selections)(\ [^\ ]+)?$ ]] ;;
+    crontab) [[ $all =~ ^(-u\ [^\ ]+\ )?-l$ ]] ;;
+    sysctl) one='!(-*|*=*)|-+([aAbeNnX])|--@(all|names|values|ignore)'; (( ${#plain[@]} )) && _owl_fits ;;
+    fdisk | parted) [[ $all =~ ^(-l|--list)(\ [^\ -][^\ ]*)*$ ]] ;;
+    sfdisk) [[ $all =~ ^(-l|--list|-d|--dump)(\ [^\ -][^\ ]*)*$ ]] ;;
+    tune2fs) [[ $all =~ ^-l\ [^\ -][^\ ]*$ ]] ;;
+    fuser) one='!(-*)|-+([muvaI4])'; _owl_fits ;;
+    chage) [[ $all =~ ^(-l|--list)\ [^\ ]+$ ]] ;;
+    passwd) [[ $all =~ ^(-S|--status)(\ [^\ -][^\ ]*)?$ ]] ;;
+    ssh-add) [[ $all == -[lL] ]] ;;
+    nft) [[ $all =~ ^(-[anj]+\ )*list\ .*$ ]] ;;
+    iptables | ip6tables) [[ $all =~ ^(-t\ [a-z]+\ )?(-[nvx]+\ )*-[nvx]*[LS][nvx]*(\ -[nvx]+|\ --line-numbers|\ [A-Za-z][A-Za-z_-]*)*$ ]] ;;
+    ufw) [[ $all =~ ^status(\ (verbose|numbered))?$ ]] ;;
+    kmod) [[ $all == list ]] ;;
+    udevadm) one='!(-*)|-a|--attribute-walk|-[qnp]?*|--@(query|name|path)=*' two='-[qnp]'; [[ ${plain[0]} == @(info|monitor) ]] && _owl_fits ;;
+    docker | podman) [[ $all =~ ^((ps|images|logs|inspect|version|info|stats|top|port|history|search|diff|events)(\ .*)?|(container|image|volume|network|system)\ (ls|list|inspect|ps|df|logs)(\ .*)?|compose\ (ps|ls|logs|config|images|top))$ ]] ;;
+    pip) _owl_fits && [[ ${plain[0]} == @(list|show|freeze|check) ]] ;;
+    npm) _owl_fits && [[ ${plain[0]} == @(ls|list|view|outdated) ]] ;;
+    git) # --output writes a file, and grep -O opens a program
+      while [[ $all =~ ^(--no-pager|-P|-C\ [^\ ]+)\ (.*)$ ]]; do all=${BASH_REMATCH[2]}; done
+      [[ $all != *' --ou'* && ! $all =~ ^grep\ (.*\ )?(-[A-Za-z0-9]*O|--op) ]] &&
+        [[ ! $all || $all =~ ^(status|log|diff|show|grep|blame|rev-parse|rev-list|ls-files|ls-tree|describe|shortlog|cat-file|whatchanged|help|version|merge-base|name-rev|for-each-ref|show-ref|check-ignore|count-objects|cherry|range-diff|branch\ --list|tag\ (-l|--list)|config\ (--(global|local|system)\ )?(--get|--get-all|--get-regexp|-l|--list)|stash\ (list|show)|worktree\ list|submodule\ status|remote\ get-url|reflog\ show)(\ .*)?$ ||
+          $all =~ ^(tag|remote|reflog|submodule|remote\ -v|config\ [A-Za-z0-9.-]+|branch(\ (-a|-r|-v|-vv|-l|--all|--list|--remotes|--show-current|--merged|--no-merged|--verbose))*)$ && $all != 'config -'* ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# What a command of kind 5 would run. Nobody can know in advance what that does, unless the code is written out, and looking into that is
+# still to come.
+_owl_runs() {
+  local i w c= takes= skip=0 shell= code= file= inner=
+  case $cmd in
+    sh | bash | dash | rbash | python | python3* | perl)
+      case $cmd in python*) takes=WX c=c ;; perl) takes=I c=eE ;; *) takes=oO c=c shell=1 ;; esac
+      for (( i = 0; i < ${#plain[@]}; i++ )); do
+        w=${plain[i]}
+        if [[ $w == -- ]]; then file=${plain[i+1]}; break
+        elif [[ $w == --@(rcfile|init-file) ]]; then (( ++i ))
+        elif [[ $w == --* ]]; then continue
+        elif [[ $shell && $w == -*c* || $w == -*[$c] ]]; then
+          code=${plain[i+1]}; while [[ $shell && $code == -* ]]; do (( ++i )); code=${plain[i+1]}; done; break
+        elif [[ $w == -*[$c]?* ]]; then code=${w#*[$c]}; break
+        elif [[ $cmd == python* && $w == -m* ]]; then file=${w#-m}; file="the module ${file:-${plain[i+1]}}"; break
+        elif [[ $w == [-+]*[$takes] ]]; then (( ++i ))
+        elif [[ $w != -?* && ! ( $shell && $w == +?* ) ]]; then file=$w; break; fi
+      done
+      [[ $file == - ]] && file=
+      if [[ ! $code$file ]]; then
+        if [[ $prev == @('|'|'|&') ]]; then _owl_blind "runs whatever ${source:-comes in} ${source:+prints}"
+        elif [[ $stdin == /dev/null ]]; then _owl_blind "runs the text after <<"
+        elif [[ $stdin ]]; then file=$stdin
+        else _owl_blind "opens $cmd, and what you type in there decides what changes"; fi
+      fi ;;
+    eval) code="${plain[*]}" ;;
+    . | source) file=${plain[0]} ;;
+    su | runuser)
+      for (( i = 0; i < ${#plain[@]}; i++ )); do
+        if [[ ${plain[i]} == @(-*([lmp])c|--command) ]]; then code=${plain[i+1]}; elif [[ ${plain[i]} == --command=* ]]; then code=${plain[i]#*=}; fi
+      done
+      [[ $code ]] || _owl_blind "opens a shell, and what you type in there decides what changes" ;;
+    editor | ex | nano | pico | rnano | rview | vi | view | vim | vim.tiny | sudoedit | visudo) _owl_blind "opens an editor, and what you do in there decides what changes" ;;
+    make) _owl_blind "runs what the Makefile says, and bashowl can't look inside" ;;
+    awk | mawk | nawk) _owl_blind "this awk program may write files or run commands, and there is no preview for it yet" ;;
+    curl | wget | fc | telnet | inetutils-telnet | nc | netcat | nc.traditional | redis-cli) _owl_blind "no preview for $cmd yet" ;;
+    exec | nice | timeout | stdbuf | setsid | watch | xargs | chroot | ssh)
+      case $cmd in exec) takes=a ;; nice) takes=n ;; timeout) takes=ks skip=1 ;; stdbuf) takes=ioe ;; watch) takes=nq ;; xargs) takes=adEILnPs ;; chroot) skip=1 ;; ssh) takes=BbcDEeFIiJLlmOoPpQRSWw skip=1 ;; *) takes=' ' ;; esac
+      for (( i = 0; i < ${#plain[@]}; i++ )); do
+        w=${plain[i]}
+        if [[ $w == -- ]]; then (( ++i )); break
+        elif [[ $w == --*=* || $w == --@(null|no-run-if-empty|verbose|interactive|foreground|preserve-status|differences|color|no-title|beep|errexit|fork|wait|ctty) ]]; then continue
+        elif [[ $w == --* ]]; then inner='another command'; break                         # this option may take the next word with it
+        elif [[ $w != -?* ]]; then break
+        elif [[ $w =~ ^-[^$takes]*[$takes]$ ]]; then (( ++i )); fi
+      done
+      file=${plain[i+skip-1]}; w=${plain[i+skip]}; [[ $inner ]] || inner="${plain[*]:i+skip}"
+      if [[ $cmd == ssh ]]; then
+        if [[ $inner ]]; then _owl_cut "$inner"; _owl_blind "runs on ${file:-another computer}: $short"; else _owl_blind "opens a shell on ${file:-another computer}, and what you type in there decides what changes"; fi; return
+      fi
+      [[ $inner ]] || return                                             # nice alone only prints, and exec alone opens files
+      if [[ $cmd != @(exec|chroot) && $inner != *[';&|<>$`(']* && ! $unsure ]]; then bashowl kind "$w"; (( $? == 4 )) && [[ $w != @(less|file|ss|jobs) ]] && return; fi
+      _owl_cut "$inner"; _owl_blind "runs $short, and bashowl doesn't look behind $cmd yet"; return ;;
+    *) _owl_blind "no preview for $cmd yet, and it can run other code" ;;
+  esac
+  if [[ $code ]]; then _owl_cut "$code"; _owl_blind "runs this code: $short"
+  elif [[ $file ]]; then _owl_cut "$file"; _owl_blind "runs $short, and bashowl can't look inside"; fi
+}
+_owl_cut() { short=$1; (( ${#short} > 60 )) && short="${short:0:57}..."; }
+
+_owl_unruled() { # words... : after a command that has no rule
+  local k w plain=() unsure= short
+  bashowl kind "$cmd"; k=$?
+  if (( k == 4 )); then                                                  # it reads, but not with each of these options
+    [[ $cmd == @(less|file|ss|jobs) ]] || return 0; _owl_plainly "$@" || return
+    for w in "${plain[@]}"; do case $cmd:$w in
+      less:-[!-]*[oO]* | less:-[oO]* | less:--[lL][oO][gG]-* | file:-*C* | file:--co* | ss:-[!-]*[KD]* | ss:-[KD]* | ss:--k* | ss:--d* | jobs:-x) _owl_blind "no preview for $cmd $w yet"; return ;;
+    esac; done; return 0
+  fi
+  # While the last word may still grow, a name that doesn't exist is just one that isn't finished. Entered like this it does nothing.
+  (( ! k && ! $# && ! ${#redir[@]} )) && [[ $OWL_OPEN && $at_end ]] && ! type -t -- "$cmd" >/dev/null && return
+  _owl_plainly "$@" || return
+  if [[ $cmd == */* ]]; then _owl_cut "$cmd"; _owl_blind "runs $short, and bashowl can't look inside"
+  elif _owl_reads; then return 0
+  elif (( k == 5 )); then _owl_runs
+  elif (( k )); then _owl_blind "no preview for $cmd yet"
+  else _owl_cut "$cmd"; _owl_blind "bashowl doesn't know $short, so it can't say what this does"; fi
+}
+
+# ---- 4. Walking the line --------------------------------------------------------------------------------
 
 _owl_mark() { local i; for (( i = ${#ways[@]}; i < ${#chg[@]}; i++ )); do ways[i]=$what; done; }   # each name in chg keeps its own what
-_owl_count() { count=$(( ${#del[@]} + ${#over[@]} + ${#make[@]} + ${#chg[@]} + ${#moved[@]} + ${#back[@]} + ${#warn[@]} )); }
+_owl_count() { count=$(( ${#del[@]} + ${#over[@]} + ${#make[@]} + ${#chg[@]} + ${#moved[@]} + ${#back[@]} + ${#warn[@]} + ${#blind[@]} )); }
 
 _owl_command() { # separator words... : one command from the line
-  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= unnamed= outside= alien= given= help= names=; shift
+  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
   (( $# )) || return
-  _owl_count; before=$count; n=(${#del[@]} ${#over[@]} ${#make[@]} ${#chg[@]} ${#moved[@]} ${#warn[@]} ${#note[@]} ${#back[@]})
+  _owl_count; before=$count; n=(${#del[@]} ${#over[@]} ${#make[@]} ${#chg[@]} ${#moved[@]} ${#warn[@]} ${#note[@]} ${#back[@]} ${#blind[@]})
   [[ $prev == @('|'|'|&') ]] && stdin=/dev/null                           # where its input comes from, if not from the terminal
   while (( $# )); do
     case $1 in
       '>' | '>|' | '>>' | [0-9]'>' | [0-9]'>|' | [0-9]'>>' | '<' | [0-9]'<') [[ $1 == ?(0)'<' ]] && stdin=$2; redir+=("${1#[0-9]}" "$2"); shift ;;
       '&>') if [[ $2 == '>' ]]; then redir+=('>>' "$3"); shift; else redir+=('>' "$2"); fi; shift ;;
       '>&') [[ $2 == [0-9-]* ]] || redir+=('>' "$2"); shift ;;
-      '<<<') stdin=/dev/null; shift ;;
+      '<<<' | '<<' | '<<-') stdin=/dev/null; shift ;;
       [0-9]'<&'*) why="$1 is not covered yet"; return ;;
-      '<<' | '<<-' | '<>') why=quiet; return ;;
+      '<>') why="<> is not covered yet"; return ;;
       [0-9]'>&'[0-9-]*) ;;
       '(' | ')') why="brackets are not covered yet"; return ;;
       *) words+=("$1") ;;
@@ -792,22 +1024,28 @@ _owl_command() { # separator words... : one command from the line
     elif [[ $1 == builtin ]]; then
       shift; [[ $1 == -- ]] && shift; (( $# )) || break
       _owl_expand "$1" || return; [[ $'\n'$(compgen -b)$'\n' == *$'\n'"${reply[0]}"$'\n'* ]] || { alien=${reply[0]}; set --; break; }
-    elif [[ $1 == @(command|nohup|time|!) ]]; then [[ $1 == '!' ]] && neg=1; [[ $1 == nohup ]] && stdin=/dev/null outside=$1; shift
+    elif [[ $1 == command && $2 == -[vV] ]]; then set -- type "${@:3}"; break                 # it only looks the name up
+    elif [[ $1 == @(command|nohup|time) && $2 == -* ]]; then
+      if [[ $1 == @(command|time) && $2 == @(-p|--) ]]; then set -- "$1" "${@:3}"; else why="$1 $2 is not covered yet"; return; fi
+    elif [[ $1 == @(command|nohup|time|!) ]]; then [[ $1 == '!' ]] && neg=1; [[ $1 == nohup ]] && stdin=/dev/null outside=$1 hup=1; shift
     elif [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]]; then
       (( $# == 1 )) && [[ $sep != '|' ]] && frozen="an earlier part of this line sets a variable first"; given+=" ${1%%[+=]*} "; shift
     else break; fi
   done
-  if [[ $1 == @(for|while|until|if|then|else|elif|fi|do|done|case|esac|select|function|'{'|'}'|'[[') ]]; then why="loops and conditions are not covered yet"; return; fi
+  if [[ $1 == @(for|while|until|if|then|else|elif|fi|do|done|case|esac|select|function|'{'|'}'|'[['|coproc) ]]; then why="loops and conditions are not covered yet"; return; fi
   while (( $# )) && [[ ! $cmd ]]; do                                        # $x can be empty, or hold several words: x="rm -f"
     _owl_expand "$1" || return; shift; (( ${#reply[@]} )) || continue
-    cmd=${reply[0]##*/}; [[ $cmd ]] || break; reply=("${reply[@]:1}"); set -- "${reply[@]@Q}" "$@"
+    path=${reply[0]} cmd=${path##*/}; [[ $cmd ]] || break; reply=("${reply[@]:1}"); set -- "${reply[@]@Q}" "$@"
   done
+  [[ $path == */* && ${path%/*} != ?(/usr|/usr/local)/?(s)bin ]] && cmd=$path                       # ./mv can be any program
+  who=$cmd
   if [[ $frozen ]] && { _owl_knows "$cmd" || (( ${#redir[@]} )); }; then why=$frozen; return; fi
   [[ "${words[*]}" =~ \$\{[^}]*=|\$(\(\(|\[).*(=|\+\+|--) || $cmd == printf && "$*" == *-v* ]] && frozen="an earlier part of this line sets a variable first"
   last=unknown args=(); [[ $alien ]] && _owl_fails "$alien is not built into bash, so builtin will refuse"
   if [[ $cmd ]] && { [[ $mine == *" $cmd "* ]] || declare -F -- "$cmd" >/dev/null; }; then
     _owl_knows "$cmd" && { why="$cmd is a function of your own here"; return; }
     frozen="an earlier part of this line runs a function first"
+    _owl_blind "runs your own function $cmd, and bashowl can't look inside"
   else
     case $cmd in
       cd)
@@ -822,18 +1060,27 @@ _owl_command() { # separator words... : one command from the line
       true | : | echo | printf) last=ok ;;
       false) last=fail ;;
       export | declare | typeset | local | readonly | read | mapfile | readarray | unset | eval | source | . | set | shopt | pushd | popd | let | trap | exec | alias | unalias | getopts | umask)
-        frozen="an earlier part of this line changes the shell first" ;;
-      *) if _owl_knows "$cmd"; then _owl_load "$cmd" || return; rule=_owl_${cmd//[!a-zA-Z0-9_]/_} last=ok; $rule "$@"; fi ;;
+        frozen="an earlier part of this line changes the shell first"
+        [[ $cmd == @(eval|source|.|exec) ]] && _owl_unruled "$@" ;;
+      *) if _owl_knows "$cmd"; then _owl_load "$cmd" || return; rule=_owl_${cmd//[!a-zA-Z0-9_]/_} last=ok; $rule "$@"; elif [[ $cmd ]]; then _owl_unruled "$@"; fi ;;
     esac
   fi
   [[ ! $why && ! $root ]] && (( EUID )) && { _owl_allowed; [[ ! $why && $rule ]] && declare -F "${rule}_allowed" >/dev/null && "${rule}_allowed"; }
   [[ $why ]] && return
+  _owl_inside
+  if [[ $hup && $cmd && $sep != @('|'|'|&') ]]; then                       # on a terminal, nohup writes to a file
+    for w in "${tokens[@]}"; do [[ $w == @(?(1)@('>'|'>|'|'>>')|'&>'|'>&') ]] && hup=; done
+    [[ $hup ]] && note+=("what it prints goes to the end of nohup.out")
+  fi
   [[ $neg ]] && case $last in ok) last=fail ;; fail) last=ok ;; esac
-  _owl_mark; m=(${#del[@]} ${#over[@]} ${#make[@]} ${#chg[@]} ${#moved[@]} ${#warn[@]} ${#note[@]} ${#back[@]})
+  _owl_mark; m=(${#del[@]} ${#over[@]} ${#make[@]} ${#chg[@]} ${#moved[@]} ${#warn[@]} ${#note[@]} ${#back[@]} ${#blind[@]})
   for (( i = 0; i < ${#redir[@]}; i += 2 )); do _owl_redirect "${redir[i]}" "${redir[i+1]}"; [[ $why || $dead ]] && return; done
   _owl_count; (( count > before )) && (( steps++ ))
 }
 
+_owl_inside() { # is there a command inside a word, as in $(...)?
+  reply=(); bashowl runs "${tokens[@]}" && _owl_blind "${reply[0]:0:40} runs too, and bashowl doesn't look inside yet"
+}
 _owl_redirect() { # operator word
   local op=$1 w=$2 d p k keys=()
   [[ $w ]] || return; _owl_expand "$w" || return
@@ -872,18 +1119,19 @@ _owl_redirect() { # operator word
 }
 _owl_dead() { # reason : bash cannot open the file, so the whole command never starts
   del=("${del[@]:0:n[0]}" "${del[@]:m[0]}") over=("${over[@]:0:n[1]}" "${over[@]:m[1]}") make=("${make[@]:0:n[2]}" "${make[@]:m[2]}") chg=("${chg[@]:0:n[3]}" "${chg[@]:m[3]}") ways=("${ways[@]:0:n[3]}" "${ways[@]:m[3]}")
-  back=("${back[@]:0:n[7]}" "${back[@]:m[7]}") moved=("${moved[@]:0:n[4]}" "${moved[@]:m[4]}") warn=("${warn[@]:0:n[5]}" "${warn[@]:m[5]}") note=("${note[@]:0:n[6]}" "${note[@]:m[6]}")
-  _owl_fails "$1, so ${cmd:-this} will not run"; dead=1
+  back=("${back[@]:0:n[7]}" "${back[@]:m[7]}") moved=("${moved[@]:0:n[4]}" "${moved[@]:m[4]}") blind=("${blind[@]:0:n[8]}" "${blind[@]:m[8]}") warn=("${warn[@]:0:n[5]}" "${warn[@]:m[5]}") note=("${note[@]:0:n[6]}" "${note[@]:m[6]}")
+  _owl_inside; _owl_fails "$1, so ${cmd:-this} will not run"; dead=1                           # bash runs $(...) before it opens the file
 }
 
 _owl_main() {
-  local seg=() args=() flags=() reply=() found=() del=() over=() make=() chg=() ways=() moved=() back=() warn=() note=() empty=() grave=() top=() old=() new=()
+  local seg=() args=() flags=() reply=() found=() del=() over=() make=() chg=() ways=() moved=() back=() warn=() note=() blind=() empty=() grave=() top=() old=() new=()
   local -A kind=() size=() swap=()
+  shopt -u nocasematch                                               # -a and -A are not the same option
   local w IFS=$' \t\n' mine=                                         # words are still split with your own IFS
   for w in find stat diff sed tar git lsblk realpath ps pgrep command_not_found_handle; do
     declare -F "$w" >/dev/null && { mine+=" $w "; unset -f "$w"; }    # look things up with the real tools
   done
-  local why= what= sudo= flat= walk= stay_on= more=0 lines=0 sample= i n=${#OWL_TOK[@]} steps=0 frozen= root= human= last=ok last_before=ok prev= count i0
+  local why= what= sudo= flat= walk= stay_on= more=0 lines=0 sample= i n=${#OWL_TOK[@]} steps=0 frozen= root= human= last=ok last_before=ok prev= count i0 who= at_end=
   for (( i = 0; i <= n; i++ )); do
     w=${OWL_TOK[i]-;}; [[ $w == '#'* ]] && { i=$n; w=';'; }            # a comment ends the line
     case $w in
@@ -892,6 +1140,7 @@ _owl_main() {
         elif [[ $prev == '||' && $last == ok ]]; then :
         elif [[ $prev == @('&&'|'||') && $last == maybe ]]; then why="the part before $prev may end with an error"
         else
+          (( i >= n )) && at_end=1
           _owl_count; i0=$count; _owl_command "$w" "${seg[@]}"; _owl_count
           [[ $prev == '||' && $last_before == unknown && $count -gt $i0 ]] && note+=("only if the part before || fails")
         fi
@@ -901,7 +1150,7 @@ _owl_main() {
     esac
   done
   _owl_count; (( more && count + ${#note[@]} == 0 )) && [[ ! $why ]] && why="some of these files could not be read"
-  (( steps > 1 )) && note+=("each part is judged on your files as they are now")
+  (( steps > 1 && count > ${#blind[@]} )) && note+=("each part is judged on your files as they are now")
   (( more )) && [[ $sudo ]] && note+=("this runs with sudo, so there may be more than I can see")
   if (( ${#empty[@]} )) && (( ${#del[@]} + ${#over[@]} + ${#chg[@]} + ${#moved[@]} + ${#warn[@]} )); then warn=("${empty[0]} is empty here" "${warn[@]}"); fi
   _owl_print
@@ -909,7 +1158,7 @@ _owl_main() {
   return 0
 }
 
-# ---- 4. The report: one row per line, "colour<tab>text" ------------------------------------------------------
+# ---- 5. The report: one row per line, "colour<tab>text" ------------------------------------------------------
 
 _owl_say() { local t=${2//[$'\n\t']/?}; if [[ $OWL_PLAIN ]]; then printf '%s\n' "$t"; else printf '%s\t%s\n' "$1" "$t"; fi; }
 _owl_human() { # bytes -> human
@@ -948,6 +1197,7 @@ _owl_print() {
     for (( i = 0; i < ${#moved[@]}; i += 2 )); do printf 'move\t%s\t%s\n' "${moved[i]}" "${moved[i+1]}"; done
     for (( i = 0; i < ${#back[@]}; i += 2 )); do printf 'back\t%s\t%s\n' "${back[i]}" "${back[i+1]}"; done
     (( more )) && printf 'more\n'
+    for w in "${blind[@]}"; do printf 'blind\t%s\n' "$w"; done
     for w in "${note[@]}"; do printf 'note\t%s\n' "$w"; done; for w in "${warn[@]}"; do printf 'warn\t%s\n' "$w"; done; return
   fi
   [[ $why == quiet ]] && return
@@ -974,8 +1224,861 @@ _owl_print() {
     elif [[ $what == @(throws|cuts|empties)* ]]; then _owl_line r "$what" "${now[@]}"
     else _owl_line y "changes $what" "${now[@]}"; fi
   done
+  for w in "${blind[@]:0:3}"; do _owl_say d "$w"; done
+  (( ${#blind[@]} > 3 )) && _owl_say d "and $(( ${#blind[@]} - 3 )) more parts of this line have no preview"
   for w in "${note[@]:0:3}"; do _owl_say d "$w"; done
 }
+END_OF_THIS_PART
+}
+file_commands() { cat <<'END_OF_THIS_PART'
+# Every command we know, one on each line: its name, kind, whether bashowl supports it today, its package, and a note if there is one.
+# The kinds are in CONTRIBUTING.md. "yes", "partly" and "no" are explained in docs/coverage.md.
+# A star after the package: it comes only as a recommendation. "built-in": it is a part of bash and has no file.
+# The names are in the order of the alphabet, and capitals don't matter.
+# After a change, run "make lists". It writes the tables in docs/coverage.md and the numbers in README.md.
+
+# In a standard Debian 13
+.                    5 no     built-in             makes later parts of the line "no preview"
+:                    4 yes    built-in
+[                    4 yes    coreutils
+accessdb             1 no     man-db
+add-shell            1 no     debianutils
+addgroup             1 no     adduser
+adduser              1 no     adduser
+agetty               5 no     util-linux
+alias                4 yes    built-in             changes only this shell
+apropos              4 yes    man-db
+apt                  2 no     apt                  -s only simulates, as in apt-get
+apt-cache            4 yes    apt
+apt-cdrom            1 no     apt
+apt-config           4 yes    apt
+apt-extracttemplates 1 no     apt-utils
+apt-ftparchive       1 no     apt-utils
+apt-get              2 no     apt                  -s only simulates, needs no root, about 20 ms
+apt-listchanges      4 yes    apt-listchanges
+apt-mark             1 no     apt
+apt-sortpkgs         1 no     apt-utils
+arch                 4 yes    coreutils
+arpd                 5 no     iproute2
+awk                  5 no     mawk                 print > file writes; system() runs code
+b2sum                4 yes    coreutils
+badblocks            1 no     e2fsprogs            only -w and -n write
+base32               4 yes    coreutils
+base64               4 yes    coreutils
+basename             4 yes    coreutils
+basenc               4 yes    coreutils
+bash                 5 no     bash                 bash -c can be read
+bashbug              4 yes    bash
+bg                   4 yes    built-in
+bind                 4 yes    built-in             changes only this shell
+biosdecode           4 yes    dmidecode
+bits                 4 yes    util-linux-extra
+blkdeactivate        3 no     dmsetup*
+blkdiscard           1 no     util-linux
+blkid                4 yes    util-linux
+blkpr                1 no     util-linux-extra
+blkzone              1 no     util-linux
+blockdev             1 no     util-linux           only the --set, --flushbufs and --rereadpt options
+break                4 yes    built-in
+bridge               3 no     iproute2
+bsd-mailx            5 no     bsd-mailx*
+builtin              5 partly built-in             only looks at the command behind it
+bunzip2              1 no     bzip2
+busctl               5 no     systemd
+bzcat                4 yes    bzip2
+bzcmp                4 yes    bzip2
+bzdiff               4 yes    bzip2
+bzegrep              4 yes    bzip2
+bzexe                1 no     bzip2
+bzfgrep              4 yes    bzip2
+bzgrep               4 yes    bzip2
+bzip2                1 no     bzip2
+bzip2recover         1 no     bzip2
+bzless               4 yes    bzip2
+bzmore               4 yes    bzip2
+c_rehash             1 no     openssl
+caller               4 yes    built-in
+capsh                5 no     libcap2-bin
+captoinfo            4 yes    ncurses-bin
+cat                  4 yes    coreutils
+catman               1 no     man-db
+cd                   4 yes    built-in             followed, so a later part of the line is judged in the right folder
+cfdisk               1 no     fdisk                asks for each step
+chage                1 no     passwd
+chardet              4 yes    python3-chardet
+chardetect           4 yes    python3-chardet
+chattr               1 no     e2fsprogs
+chcon                1 no     coreutils
+chcpu                1 no     util-linux
+chfn                 1 no     passwd
+chgpasswd            1 no     passwd
+chgrp                1 partly coreutils            every option; still to come with 0.6: behind sudo -u and the like; links inside a folder with -R -H are declined
+chmem                1 no     util-linux
+chmod                1 partly coreutils            every option; still to come with 0.6: behind sudo -u and the like, and warnings for system folders
+choom                3 no     util-linux           or runs a command with these settings
+chown                1 partly coreutils            every option; still to come with 0.6: behind sudo -u and the like, and warnings for system folders; links inside a folder with -R -H are declined
+chpasswd             1 no     passwd
+chroot               5 no     coreutils
+chrt                 3 no     util-linux           or runs a command with these settings
+chsh                 1 no     passwd
+cksum                4 yes    coreutils
+clear                4 yes    ncurses-bin
+clear_console        4 yes    bash
+cmp                  4 yes    diffutils
+col                  4 yes    bsdextrautils
+colcrt               4 yes    bsdextrautils
+colrm                4 yes    bsdextrautils
+column               4 yes    bsdextrautils
+comm                 4 yes    coreutils
+command              5 partly built-in             only looks at the command behind it
+compgen              4 yes    built-in
+complete             4 yes    built-in             changes only this shell
+compopt              4 yes    built-in             changes only this shell
+continue             4 yes    built-in
+corelist             4 yes    perl
+coresched            5 no     util-linux-extra
+cp                   1 partly coreutils            every option; not yet checked in root's shell and behind sudo. --reflink, and several names that have to do with each other with some options, are declined
+cpan                 5 no     perl
+cpan5.40-x86_64-linux-gnu 5 no     libperl5.40
+cpio                 1 no     cpio
+cron                 5 no     cron
+crontab              1 no     cron                 -r deletes all your timed jobs without asking; -l only reads
+csplit               1 no     coreutils
+ctrlaltdel           1 no     util-linux-extra
+ctstat               4 yes    iproute2
+cut                  4 yes    coreutils
+dash                 5 no     dash
+date                 1 no     coreutils            only -s changes something
+dbus-cleanup-sockets 1 no     dbus-bin
+dbus-daemon          5 no     dbus-daemon
+dbus-monitor         4 yes    dbus-bin
+dbus-run-session     5 no     dbus-daemon
+dbus-send            5 no     dbus-bin
+dbus-update-activation-environment 1 no     dbus-bin
+dbus-uuidgen         1 no     dbus-bin
+dcb                  3 no     iproute2
+dd                   1 partly coreutils            writing into part of a file is declined
+deb-systemd-helper   1 no     init-system-helpers
+deb-systemd-invoke   3 no     init-system-helpers
+debconf              5 no     debconf
+debconf-apt-progress 5 no     debconf
+debconf-communicate  1 no     debconf
+debconf-copydb       1 no     debconf
+debconf-escape       4 yes    debconf
+debconf-set-selections 1 no     debconf
+debconf-show         4 yes    debconf
+debianbts            4 yes    python3-debianbts
+debugfs              1 no     e2fsprogs            only with -w
+declare              4 yes    built-in
+delgroup             1 no     adduser
+deluser              1 no     adduser
+delv                 4 yes    bind9-dnsutils
+depmod               1 no     kmod
+devlink              3 no     iproute2
+df                   4 yes    coreutils
+dh_bash-completion   1 no     bash-completion
+dhcpcd               5 no     dhcpcd-base
+diff                 4 yes    diffutils
+diff3                4 yes    diffutils
+dig                  4 yes    bind9-dnsutils
+dir                  4 yes    coreutils
+dircolors            4 yes    coreutils
+dirname              4 yes    coreutils
+dirs                 4 yes    built-in
+disown               4 yes    built-in             changes only this shell
+dmesg                1 no     util-linux           only -c, -C and the console options
+dmidecode            4 yes    dmidecode
+dmsetup              3 no     dmsetup*
+dmstats              4 yes    dmsetup*
+dnsdomainname        4 yes    hostname
+dnstap-read          4 yes    bind9-dnsutils
+domainname           1 no     hostname             only with a new name
+dotlockfile          1 no     liblockfile-bin
+dpkg                 2 no     dpkg                 --dry-run (also --no-act) only simulates
+dpkg-deb             1 no     dpkg                 -x and -e unpack; -b makes a package
+dpkg-divert          1 no     dpkg
+dpkg-maintscript-helper 1 no     dpkg
+dpkg-preconfigure    5 no     debconf
+dpkg-query           4 yes    dpkg
+dpkg-realpath        4 yes    dpkg
+dpkg-reconfigure     5 no     debconf
+dpkg-split           1 no     dpkg
+dpkg-statoverride    1 no     dpkg
+dpkg-trigger         1 no     dpkg
+du                   4 yes    coreutils
+dumpe2fs             4 yes    e2fsprogs
+e2freefrag           4 yes    e2fsprogs
+e2fsck               1 no     e2fsprogs            -n only reads
+e2image              1 no     e2fsprogs
+e2label              1 no     e2fsprogs
+e2mmpstatus          4 yes    e2fsprogs
+e2scrub              1 no     e2fsprogs
+e2scrub_all          1 no     e2fsprogs
+e2undo               1 no     e2fsprogs
+e4crypt              1 no     e2fsprogs
+e4defrag             1 no     e2fsprogs
+echo                 4 yes    coreutils
+editor               5 no     nano                 an editor: what changes is decided inside it
+egrep                4 yes    grep
+enable               4 yes    built-in             changes only this shell
+enc2xs               1 no     perl
+encguess             4 yes    perl
+enosys               5 no     util-linux-extra
+env                  5 partly coreutils            options are declined
+envsubst             4 yes    gettext-base
+eqn                  4 yes    groff-base
+eval                 5 no     built-in             makes later parts of the line "no preview"
+ex                   5 no     vim-tiny             an editor: what changes is decided inside it
+exec                 5 no     built-in             makes later parts of the line "no preview"
+exicyclog            1 no     exim4-base*
+exigrep              4 yes    exim4-base*
+exim                 5 no     exim4-daemon-light*
+exim4                5 no     exim4-daemon-light*
+exim_checkaccess     4 yes    exim4-base*
+exim_convert4r4      1 no     exim4-base*
+exim_dbmbuild        1 no     exim4-base*
+exim_dumpdb          4 yes    exim4-base*
+exim_fixdb           1 no     exim4-base*
+exim_id_update       1 no     exim4-base*
+exim_lock            5 no     exim4-base*
+exim_msgdate         4 yes    exim4-base*
+exim_tidydb          1 no     exim4-base*
+eximstats            4 yes    exim4-base*
+exinext              4 yes    exim4-base*
+exipick              4 yes    exim4-base*
+exiqgrep             4 yes    exim4-base*
+exiqsumm             4 yes    exim4-base*
+exit                 4 yes    built-in
+exiwhat              4 yes    exim4-base*
+expand               4 yes    coreutils
+expiry               1 no     passwd
+export               4 yes    built-in             changes only this shell
+expr                 4 yes    coreutils
+factor               4 yes    coreutils
+fadvise              1 no     util-linux-extra
+faillock             1 no     libpam-modules-bin   only --reset changes something
+fallocate            1 no     util-linux
+false                4 yes    coreutils
+fc                   5 no     built-in             runs an earlier command again
+fdisk                1 no     fdisk                asks for each step; -l only reads
+fg                   4 yes    built-in
+fgrep                4 yes    grep
+file                 4 yes    file
+filefrag             4 yes    e2fsprogs
+fincore              4 yes    util-linux-extra
+find                 1 partly findutils            only -delete; -exec, -fprint, -quit, -links, -L and a few mixes with -empty or -xtype are declined
+findfs               4 yes    util-linux
+findmnt              4 yes    util-linux
+flock                5 no     util-linux
+fmt                  4 yes    coreutils
+fold                 4 yes    coreutils
+free                 4 yes    procps
+fsck                 1 no     util-linux           -N only shows what would run
+fsck.cramfs          1 no     util-linux-extra
+fsck.ext2            1 no     e2fsprogs            -n only reads
+fsck.ext3            1 no     e2fsprogs            -n only reads
+fsck.ext4            1 no     e2fsprogs            -n only reads
+fsck.minix           1 no     util-linux-extra
+fsfreeze             1 no     util-linux
+fstab-decode         5 no     sysvinit-utils
+fstrim               1 no     util-linux
+fuser                3 no     psmisc*              only -k stops programs
+genl                 4 yes    iproute2
+geqn                 4 yes    groff-base
+getcap               4 yes    libcap2-bin
+getconf              4 yes    libc-bin
+getent               4 yes    libc-bin
+getopt               4 yes    util-linux
+getopts              4 yes    built-in
+getpcaps             4 yes    libcap2-bin
+gettext              4 yes    gettext-base
+gettext.sh           4 yes    gettext-base
+getty                5 no     util-linux
+gpasswd              1 no     passwd
+gpic                 4 yes    groff-base
+grep                 4 yes    grep
+groff                5 no     groff-base
+grog                 4 yes    groff-base
+grops                4 yes    groff-base
+grotty               4 yes    groff-base
+groupadd             1 no     passwd
+groupdel             1 no     passwd
+groupmod             1 no     passwd
+groups               4 yes    coreutils
+grpck                1 no     passwd               -r only reads
+grpconv              1 no     passwd
+grpunconv            1 no     passwd
+gtbl                 4 yes    groff-base
+gunzip               1 no     gzip
+gzexe                1 no     gzip
+gzip                 1 no     gzip                 -c writes nothing
+h2ph                 1 no     perl
+h2xs                 1 no     perl
+halt                 3 no     systemd-sysv         the whole machine
+hardlink             1 no     util-linux
+hash                 4 yes    built-in             changes only this shell
+hd                   4 yes    bsdextrautils
+head                 4 yes    coreutils
+help                 4 yes    built-in
+helpztags            1 no     vim-common
+hexdump              4 yes    bsdextrautils
+history              1 no     built-in             -c forgets the list, -w writes it to a file
+host                 4 yes    bind9-host
+hostid               4 yes    coreutils
+hostname             1 no     hostname             only with a new name
+hostnamectl          1 no     systemd              only the set commands
+hwclock              1 no     util-linux-extra     --show only reads
+i386                 5 no     util-linux
+iconv                4 yes    libc-bin
+iconvconfig          1 no     libc-bin
+id                   4 yes    coreutils
+ifdown               3 no     ifupdown
+ifquery              4 yes    ifupdown
+ifup                 3 no     ifupdown
+inetutils-telnet     5 no     inetutils-telnet
+infocmp              4 yes    ncurses-bin
+infotocap            4 yes    ncurses-bin
+init                 3 no     systemd-sysv         the whole machine
+insmod               3 no     kmod
+install              1 partly coreutils            every option; not yet checked in root's shell and behind sudo. -s on what isn't a program, --strip-program, -C with -p or with two files of one name, and -d with a mode that closes the way to a later name are declined
+installkernel        1 no     debianutils
+instmodsh            1 no     perl
+invoke-rc.d          3 no     init-system-helpers
+ionice               3 no     util-linux           or runs a command with these settings
+ip                   3 no     iproute2             show commands only read
+ipcmk                1 no     util-linux
+ipcrm                3 no     util-linux
+ipcs                 4 yes    util-linux
+ischroot             4 yes    debianutils
+isosize              4 yes    util-linux
+jobs                 4 yes    built-in
+join                 4 yes    coreutils
+journalctl           1 no     systemd              only --vacuum, --rotate, --flush and such
+json_pp              4 yes    perl
+kernel-install       1 no     systemd
+kill                 3 partly procps               the shell's own kill
+killall              3 partly psmisc*              only one name
+killall5             3 no     sysvinit-utils
+kmod                 3 no     kmod
+last                 4 yes    wtmpdb
+ld.so                5 no     libc-bin
+ldattach             1 no     util-linux
+ldconfig             1 no     libc-bin
+ldd                  4 yes    libc-bin
+less                 4 yes    less
+lessecho             4 yes    less
+lessfile             4 yes    less
+lesskey              1 no     less
+lesspipe             4 yes    less
+let                  4 yes    built-in
+lexgrog              4 yes    man-db
+lft                  4 yes    traceroute
+lft.db               4 yes    traceroute
+libnetcfg            4 yes    perl
+link                 1 no     coreutils
+linux32              5 no     util-linux
+linux64              5 no     util-linux
+ln                   1 partly coreutils            every option; not yet checked in root's shell and behind sudo
+lnstat               4 yes    iproute2
+local                4 yes    built-in
+locale               4 yes    libc-bin
+locale-gen           1 no     locales
+localectl            1 no     systemd              only the set commands
+localedef            1 no     libc-bin
+logger               1 no     bsdutils
+login                5 no     login
+loginctl             3 no     systemd              status and list commands only read
+logname              4 yes    coreutils
+logout               4 yes    built-in             changes only this shell
+logrotate            2 no     logrotate            -d only simulates
+logsave              5 no     logsave
+look                 4 yes    bsdextrautils
+losetup              3 no     mount
+ls                   4 yes    coreutils
+lsattr               4 yes    e2fsprogs
+lsb_release          4 yes    lsb-release*
+lsblk                4 yes    util-linux
+lscpu                4 yes    util-linux
+lsfd                 4 yes    util-linux-extra
+lsipc                4 yes    util-linux
+lsirq                4 yes    util-linux-extra
+lslocks              4 yes    util-linux
+lslogins             4 yes    util-linux
+lsmem                4 yes    util-linux
+lsmod                4 yes    kmod
+lsns                 4 yes    util-linux
+lsof                 4 yes    lsof
+lspci                4 yes    pciutils
+lzcat                4 yes    xz-utils
+lzcmp                4 yes    xz-utils
+lzdiff               4 yes    xz-utils
+lzegrep              4 yes    xz-utils
+lzfgrep              4 yes    xz-utils
+lzgrep               4 yes    xz-utils
+lzless               4 yes    xz-utils
+lzma                 1 no     xz-utils
+lzmainfo             4 yes    xz-utils
+lzmore               4 yes    xz-utils
+Mail                 5 no     bsd-mailx*
+mail                 5 no     bsd-mailx*
+mailq                4 yes    exim4-daemon-light*
+mailtest             5 no     exim4-base*
+mailx                5 no     bsd-mailx*
+man                  4 yes    man-db
+man-recode           1 no     man-db
+mandb                1 no     man-db
+manpath              4 yes    man-db
+mapfile              4 yes    built-in
+mawk                 5 no     mawk                 print > file writes; system() runs code
+mcookie              4 yes    util-linux
+md5sum               4 yes    coreutils
+mdig                 4 yes    bind9-dnsutils
+mkdir                1 partly coreutils            every option; still to come with 0.6: behind sudo -u and the like
+mke2fs               1 no     e2fsprogs            -n only simulates
+mkfifo               1 partly coreutils            every option; still to come with 0.6: behind sudo -u and the like
+mkfs                 1 no     util-linux
+mkfs.bfs             1 no     util-linux-extra
+mkfs.cramfs          1 no     util-linux-extra
+mkfs.ext2            1 no     e2fsprogs            -n only simulates
+mkfs.ext3            1 no     e2fsprogs            -n only simulates
+mkfs.ext4            1 no     e2fsprogs            -n only simulates
+mkfs.minix           1 no     util-linux-extra
+mkhomedir_helper     1 no     libpam-modules-bin
+mklost+found         1 no     e2fsprogs
+mknod                1 partly coreutils            every option; still to come with 0.6: behind sudo -u and the like
+mkswap               1 no     util-linux
+mktemp               1 partly coreutils            every option; still to come with 0.6: behind sudo -u and the like
+modinfo              4 yes    kmod
+modprobe             3 no     kmod                 -n only simulates
+more                 4 yes    util-linux
+mount                3 no     mount                without names it only lists
+mountpoint           4 yes    util-linux
+mt                   1 no     cpio
+mt-gnu               1 no     cpio
+mv                   1 partly coreutils            every option; not yet checked in root's shell and behind sudo. Several names that have to do with each other are declined with -b and -u
+namei                4 yes    util-linux
+nano                 5 no     nano                 an editor: what changes is decided inside it
+nawk                 5 no     mawk                 print > file writes; system() runs code
+nc                   5 no     netcat-traditional
+nc.traditional       5 no     netcat-traditional
+neqn                 4 yes    groff-base
+netcat               5 no     netcat-traditional
+networkctl           3 no     systemd              status and list commands only read
+newaliases           1 no     exim4-daemon-light*
+newgrp               5 no     login
+newusers             1 no     passwd
+nft                  2 no     nftables             -c only checks, but it may need root
+ngettext             4 yes    gettext-base
+nice                 5 no     coreutils
+nisdomainname        1 no     hostname             only with a new name
+nl                   4 yes    coreutils
+nohup                5 partly coreutils            only looks at the command behind it
+nologin              4 yes    login
+normalizer           1 no     python3-charset-normalizer
+nproc                4 yes    coreutils
+nroff                4 yes    groff-base
+nsenter              5 no     util-linux
+nslookup             4 yes    bind9-dnsutils
+nstat                4 yes    iproute2
+nsupdate             1 no     bind9-dnsutils
+numfmt               4 yes    coreutils
+od                   4 yes    coreutils
+openssl              1 no     openssl              -out writes a file
+ownership            4 yes    dmidecode
+pager                4 yes    util-linux
+pam-auth-update      1 no     libpam-runtime
+pam_getenv           4 yes    libpam-runtime
+pam_namespace_helper 5 no     libpam-modules-bin
+pam_timestamp_check  4 yes    libpam-modules-bin
+partx                1 no     util-linux           only -a, -d and -u
+passwd               1 no     passwd
+paste                4 yes    coreutils
+pathchk              4 yes    coreutils
+pdb3                 5 no     python3
+pdb3.13              5 no     python3.13
+peekfd               4 yes    psmisc*
+perl                 5 no     perl-base            -i changes files; the code can be anything
+perl5.40-x86_64-linux-gnu 5 no     libperl5.40
+perl5.40.1           5 no     perl-base
+perlbug              5 no     perl
+perldoc              4 yes    perl
+perlivp              5 no     perl
+perlthanks           5 no     perl
+pgrep                4 yes    procps
+pic                  4 yes    groff-base
+pico                 5 no     nano                 an editor: what changes is decided inside it
+piconv               1 no     perl
+pidof                4 yes    sysvinit-utils
+pidwait              4 yes    procps
+ping                 4 yes    iputils-ping
+ping4                4 yes    iputils-ping
+ping6                4 yes    iputils-ping
+pinky                4 yes    coreutils
+pipesz               1 no     util-linux-extra
+pivot_root           1 no     util-linux
+pkill                3 partly procps               only by name, -f and -x
+pl2pm                1 no     perl
+pldd                 4 yes    libc-bin
+pmap                 4 yes    procps
+pod2html             1 no     perl
+pod2man              1 no     perl
+pod2text             4 yes    perl
+pod2usage            4 yes    perl
+podchecker           4 yes    perl
+popd                 4 yes    built-in             changes only this shell
+poweroff             3 no     systemd-sysv         the whole machine
+pr                   4 yes    coreutils
+preconv              4 yes    groff-base
+printenv             4 yes    coreutils
+printf               4 yes    coreutils
+prlimit              3 no     util-linux           or runs a command with these settings
+prove                5 no     perl
+prtstat              4 yes    psmisc*
+ps                   4 yes    procps
+pslog                4 yes    psmisc*
+pstree               4 yes    psmisc*
+pstree.x11           4 yes    psmisc*
+ptar                 1 no     perl
+ptardiff             4 yes    perl
+ptargrep             4 yes    perl
+ptx                  4 yes    coreutils
+pushd                4 yes    built-in             changes only this shell
+pwck                 1 no     passwd               -r only reads
+pwconv               1 no     passwd
+pwd                  4 yes    coreutils
+pwdx                 4 yes    procps
+pwhistory_helper     4 yes    libpam-modules-bin
+pwunconv             1 no     passwd
+py3clean             1 no     python3-minimal
+py3compile           1 no     python3-minimal
+py3versions          4 yes    python3-minimal
+pydoc3               4 yes    python3
+pydoc3.13            4 yes    python3.13
+pygettext3           1 no     python3
+pygettext3.13        1 no     python3.13
+python3              5 no     python3-minimal
+python3.13           5 no     python3.13-minimal
+querybts             4 yes    reportbug
+rbash                5 no     bash
+rdma                 3 no     iproute2
+read                 4 yes    built-in
+readarray            4 yes    built-in
+readlink             4 yes    coreutils
+readonly             4 yes    built-in
+readprofile          1 no     util-linux
+realpath             4 yes    coreutils
+reboot               3 no     systemd-sysv         the whole machine
+remove-shell         1 no     debianutils
+rename.ul            1 no     util-linux
+renice               3 no     bsdutils
+reportbug            5 no     reportbug
+reset                1 no     ncurses-bin
+resize2fs            1 no     e2fsprogs
+resizepart           1 no     util-linux-extra
+return               4 yes    built-in
+rev                  4 yes    util-linux
+rgrep                4 yes    grep
+rm                   1 partly coreutils            every option; not yet checked in root's shell and behind sudo. -r on a folder you may not read is declined
+rmail                5 no     exim4-daemon-light*
+rmdir                1 partly coreutils            every option; not yet checked in root's shell and behind sudo
+rmmod                3 no     kmod
+rmt                  5 no     tar
+rmt-tar              5 no     tar
+rnano                5 no     nano                 an editor: what changes is decided inside it
+routel               4 yes    iproute2
+rsmtp                5 no     exim4-daemon-light*
+rtacct               4 yes    iproute2
+rtcwake              1 no     util-linux
+rtmon                4 yes    iproute2
+rtstat               4 yes    iproute2
+run-parts            5 no     debianutils
+run0                 5 no     systemd              a wrapper
+runcon               5 no     coreutils
+runlevel             4 yes    systemd-sysv
+runq                 5 no     exim4-daemon-light*
+runuser              5 no     util-linux
+rview                5 no     vim-tiny             an editor opened for reading
+savelog              1 no     debianutils
+scp                  1 no     openssh-client       can replace files on both sides
+script               5 no     bsdutils
+scriptlive           5 no     bsdutils
+scriptreplay         5 no     bsdutils
+sdiff                1 no     diffutils            only -o writes a file
+sed                  1 partly sed                  only -i; -f, -l, --posix, --debug, --follow-symlinks, and a script with q for several files are declined
+select-editor        1 no     sensible-utils
+sendmail             5 no     exim4-daemon-light*
+sensible-browser     5 no     sensible-utils
+sensible-editor      5 no     sensible-utils
+sensible-pager       4 yes    sensible-utils
+sensible-terminal    5 no     sensible-utils
+seq                  4 yes    coreutils
+service              3 no     init-system-helpers
+set                  4 yes    built-in             changes only this shell
+setarch              5 no     util-linux
+setcap               1 no     libcap2-bin
+setpci               1 no     pciutils
+setpriv              5 no     util-linux
+setsid               5 no     util-linux
+setterm              1 no     util-linux
+sfdisk               1 no     fdisk                -l and -d only read; --no-act only simulates
+sftp                 1 no     openssh-client       asks for each step; -b reads a list
+sg                   5 no     login
+sh                   5 no     dash                 sh -c can be read
+sha1sum              4 yes    coreutils
+sha224sum            4 yes    coreutils
+sha256sum            4 yes    coreutils
+sha384sum            4 yes    coreutils
+sha512sum            4 yes    coreutils
+shadowconfig         1 no     passwd
+shasum               4 yes    perl
+shift                4 yes    built-in
+shopt                4 yes    built-in             changes only this shell
+shred                1 partly coreutils            every option; not yet checked in root's shell and behind sudo. --random-source with a normal file is declined
+shuf                 1 no     coreutils            only -o writes a file
+shutdown             3 no     systemd-sysv         the whole machine
+skill                3 no     procps
+slabtop              4 yes    procps
+sleep                4 yes    coreutils
+snice                3 no     procps
+soelim               4 yes    groff-base
+sort                 1 no     coreutils            only -o writes a file
+source               5 no     built-in             makes later parts of the line "no preview"
+splain               4 yes    perl
+split                1 no     coreutils
+sqv                  4 yes    sqv
+ss                   4 yes    iproute2
+ssh                  5 no     openssh-client       the command behind it runs on another computer
+ssh-add              1 no     openssh-client
+ssh-agent            5 no     openssh-client
+ssh-argv0            5 no     openssh-client
+ssh-copy-id          1 no     openssh-client
+ssh-keygen           1 no     openssh-client       can replace a key
+ssh-keyscan          4 yes    openssh-client
+start-stop-daemon    5 no     dpkg
+stat                 4 yes    coreutils
+stdbuf               5 no     coreutils
+streamzip            4 yes    perl
+stty                 1 no     coreutils
+su                   5 no     util-linux           a wrapper: su -c
+sulogin              5 no     util-linux
+sum                  4 yes    coreutils
+suspend              4 yes    built-in
+swaplabel            1 no     util-linux
+swapoff              3 no     mount
+swapon               3 no     mount                --show only lists
+switch_root          5 no     util-linux
+sync                 4 yes    coreutils
+sysctl               1 no     procps               only -w, -p and name=value
+syslog2eximlog       1 no     exim4-base*
+systemctl            3 no     systemd              status, show and list commands only read
+systemd-ac-power     4 yes    systemd
+systemd-analyze      4 yes    systemd
+systemd-ask-password 4 yes    systemd
+systemd-cat          5 no     systemd
+systemd-cgls         4 yes    systemd
+systemd-cgtop        4 yes    systemd
+systemd-confext      1 no     systemd
+systemd-creds        1 no     systemd
+systemd-cryptenroll  1 no     systemd-cryptsetup*
+systemd-cryptsetup   3 no     systemd-cryptsetup*
+systemd-delta        4 yes    systemd
+systemd-detect-virt  4 yes    systemd
+systemd-escape       4 yes    systemd
+systemd-firstboot    1 no     systemd
+systemd-hwdb         1 no     udev
+systemd-id128        4 yes    systemd
+systemd-inhibit      5 no     systemd
+systemd-machine-id-setup 1 no     systemd
+systemd-mount        3 no     systemd
+systemd-notify       1 no     systemd
+systemd-path         4 yes    systemd
+systemd-run          5 no     systemd
+systemd-socket-activate 5 no     systemd
+systemd-stdio-bridge 5 no     systemd
+systemd-sysext       1 no     systemd
+systemd-sysusers     1 no     systemd
+systemd-tmpfiles     1 no     systemd
+systemd-tty-ask-password-agent 5 no     systemd
+systemd-umount       3 no     systemd
+systemd-vpick        4 yes    systemd
+tabs                 1 no     ncurses-bin
+tac                  4 yes    coreutils
+tail                 4 yes    coreutils
+tar                  1 partly tar                  every option; still to come with 0.6: behind sudo -u and the like; archives in several parts, -g when unpacking, -K and --same-owner are declined
+tarcat               4 yes    tar
+taskset              3 no     util-linux           or runs a command with these settings
+tbl                  4 yes    groff-base
+tc                   3 no     iproute2
+tcptraceroute        4 yes    traceroute
+tcptraceroute.db     4 yes    traceroute
+tee                  1 partly coreutils
+telinit              3 no     systemd-sysv         the whole machine
+telnet               5 no     inetutils-telnet
+tempfile             1 no     debianutils
+test                 4 yes    coreutils
+tic                  1 no     ncurses-bin
+timedatectl          1 no     systemd              only the set commands
+timeout              5 no     coreutils
+times                4 yes    built-in
+tipc                 3 no     iproute2
+tload                4 yes    procps
+toe                  4 yes    ncurses-bin
+top                  4 yes    procps
+touch                1 partly coreutils            every option; still to come with 0.6: behind sudo -u and the like
+tput                 4 yes    ncurses-bin
+tr                   4 yes    coreutils
+traceproto           4 yes    traceroute
+traceproto.db        4 yes    traceroute
+traceroute           4 yes    traceroute
+traceroute-nanog     4 yes    traceroute
+traceroute.db        4 yes    traceroute
+traceroute6          4 yes    traceroute
+traceroute6.db       4 yes    traceroute
+trap                 4 yes    built-in             changes only this shell
+troff                4 yes    groff-base
+true                 4 yes    coreutils
+truncate             1 partly coreutils            every option but -o; still to come with 0.6: behind sudo -u and the like
+tset                 1 no     ncurses-bin
+tsort                4 yes    coreutils
+tty                  4 yes    coreutils
+tune2fs              1 no     e2fsprogs            -l only reads
+type                 4 yes    built-in
+typeset              4 yes    built-in
+tzselect             4 yes    libc-bin
+ucf                  1 no     ucf
+ucfq                 4 yes    ucf
+ucfr                 1 no     ucf
+uclampset            3 no     util-linux           or runs a command with these settings
+udevadm              3 no     udev                 info and monitor only read
+ul                   4 yes    bsdextrautils
+ulimit               4 yes    built-in             changes only this shell
+umask                4 yes    built-in             changes only this shell
+umount               3 no     mount
+unalias              4 yes    built-in             changes only this shell
+uname                4 yes    coreutils
+uncompress           1 no     gzip
+unexpand             4 yes    coreutils
+uniq                 1 no     coreutils            a second name is the output file
+unix_chkpwd          4 yes    libpam-modules-bin
+unix_update          1 no     libpam-modules-bin
+unlink               1 partly coreutils            every option; not yet checked in root's shell and behind sudo
+unlzma               1 no     xz-utils
+unset                4 yes    built-in             changes only this shell
+unshare              5 no     util-linux
+unxz                 1 no     xz-utils
+update-alternatives  1 no     dpkg
+update-ca-certificates 1 no     ca-certificates
+update-exim4.conf    1 no     exim4-config*
+update-exim4.conf.template 1 no     exim4-config*
+update-locale        1 no     locales
+update-passwd        1 no     base-passwd
+update-pciids        1 no     pciutils
+update-rc.d          1 no     init-system-helpers
+update-shells        1 no     debianutils
+uptime               4 yes    procps
+useradd              1 no     passwd
+userdel              1 no     passwd
+usermod              1 no     passwd
+users                4 yes    coreutils
+validlocale          4 yes    locales
+varlinkctl           5 no     systemd
+vdir                 4 yes    coreutils
+vdpa                 3 no     iproute2
+vi                   5 no     vim-tiny             an editor: what changes is decided inside it
+view                 5 no     vim-tiny             an editor opened for reading; it can still write
+vigr                 1 no     passwd
+vim.tiny             5 no     vim-tiny             an editor: what changes is decided inside it
+vipw                 1 no     passwd
+vmstat               4 yes    procps
+vpddecode            4 yes    dmidecode
+w                    4 yes    procps
+wait                 4 yes    built-in
+waitpid              4 yes    util-linux-extra
+wall                 4 yes    bsdutils
+watch                5 no     procps
+wc                   4 yes    coreutils
+wdctl                4 yes    util-linux
+wget                 5 no     wget                 writes the file it downloads, named by the address or by -O
+whatis               4 yes    man-db
+whereis              4 yes    util-linux
+which                4 yes    debianutils
+which.debianutils    4 yes    debianutils
+whiptail             4 yes    whiptail
+who                  4 yes    coreutils
+whoami               4 yes    coreutils
+wipefs               1 no     util-linux
+wtmpdb               1 no     wtmpdb
+x86_64               5 no     util-linux
+xargs                5 no     findutils            the command behind it can be read, the names only when it runs
+xauth                1 no     xauth*
+xsubpp               1 no     perl
+xxd                  1 no     xxd*                 a second name is the output file
+xz                   1 no     xz-utils
+xzcat                4 yes    xz-utils
+xzcmp                4 yes    xz-utils
+xzdiff               4 yes    xz-utils
+xzegrep              4 yes    xz-utils
+xzfgrep              4 yes    xz-utils
+xzgrep               4 yes    xz-utils
+xzless               4 yes    xz-utils
+xzmore               4 yes    xz-utils
+yes                  4 yes    coreutils
+ypdomainname         1 no     hostname             only with a new name
+zcat                 4 yes    gzip
+zcmp                 4 yes    gzip
+zdiff                4 yes    gzip
+zdump                4 yes    libc-bin
+zegrep               4 yes    gzip
+zfgrep               4 yes    gzip
+zforce               1 no     gzip
+zgrep                4 yes    gzip
+zic                  1 no     libc-bin
+zipdetails           4 yes    perl
+zless                4 yes    gzip
+zmore                4 yes    gzip
+znew                 1 no     gzip
+zramctl              1 no     util-linux           only with a size, -f or -r
+
+# Not installed by default, but named in the roadmap or part of a family it names
+7z                   1 no     7zip
+cargo                5 no     cargo                building runs build.rs
+createdb             3 no     postgresql-client-common
+curl                 5 no     curl                 -o and -O write a file; piped into a shell it runs code
+doas                 5 partly opendoas             a wrapper: options are declined
+docker               3 no     docker-cli           run, exec and build run other code
+dropdb               3 no     postgresql-client-common
+git                  1 partly git                  clean, reset --hard, checkout --, restore and branch -D
+grub-install         1 no     grub2-common
+ip6tables            3 no     iptables
+iptables             3 no     iptables
+make                 5 no     make                 even make -n can run parts of the Makefile
+mariadb              5 no     mariadb-client-core  mysql is the same program
+mkfs.btrfs           1 no     btrfs-progs
+mkfs.vfat            1 no     dosfstools
+mkfs.xfs             1 no     xfsprogs
+mysql                5 no     mariadb-client
+npm                  5 no     npm                  installing can run the package's own code
+parted               1 no     parted
+patch                2 no     patch                --dry-run changes nothing
+pip                  5 no     python3-pip          installing can run the package's own code
+pkexec               5 no     pkexec               a wrapper
+podman               3 no     podman               run, exec and build run other code
+psql                 5 no     postgresql-client-common with -c, the statement is in the command
+python               5 no     python3              on Debian the name is python3; python comes from python-is-python3
+redis-cli            5 no     redis-tools          FLUSHALL and DEL lose data
+rsync                2 no     rsync                --dry-run changes nothing, but a remote side needs the network
+sqlite3              5 no     sqlite3              a statement on the command line can be read
+sudo                 5 partly sudo                 a wrapper: options such as -u are declined
+sudoedit             5 no     sudo
+ufw                  2 no     ufw                  has --dry-run
+unzip                1 no     unzip
+unzstd               1 no     zstd
+update-grub          1 no     grub2-common
+update-initramfs     1 no     initramfs-tools
+vim                  5 no     vim                  an editor: what changes is decided inside it
+visudo               5 no     sudo
+zip                  1 no     zip
+zstd                 1 no     zstd
 END_OF_THIS_PART
 }
 file_rules() { # folder : one file for each command
@@ -1667,12 +2770,24 @@ cat > "$1/git.bash" <<'END_OF_THIS_PART' || return
 #   $ git branch -D nowhere
 #   there is no branch nowhere
 #   $ git status
+#   $ git log --oneline
+#   $ git -C . diff
+#   $ git push --force
+#   no preview for git push yet
+#   $ git reset a.txt
+#   no preview for git reset yet
+#   $ git checkout old
+#   no preview for git checkout yet
+#   $ git log --output=b.txt
+#   no preview for git log yet
 
 _owl_git() {
   (( $# )) || { last=fail; return; }
+  local plain=() unsure=; _owl_plainly "$@" || return; last=unknown
+  if [[ $1 != clean ]] && _owl_reads; then return; fi
   local g=(git -c core.fsmonitor=false -c core.pager=cat -c core.quotepath=false) sub=$1 a b p k=(); shift
   last=unknown needs=folder unnamed=1                                # git decides by itself which files it changes
-  [[ $sub == @(clean|reset|checkout|restore|branch) ]] || return
+  [[ $sub == @(clean|reset|checkout|restore|branch) ]] || { _owl_git_blind "$@"; return; }
   _owl_words "$@" || return; local -x GIT_OPTIONAL_LOCKS=0 LC_ALL=C      # C: git's messages are translated otherwise
   type -P git >/dev/null || { _owl_fails "git is not installed here"; return; }
   "${g[@]}" rev-parse --git-dir &>/dev/null || { _owl_fails "this is not a git repository"; return; }
@@ -1686,7 +2801,7 @@ _owl_git() {
         [[ $p == \"* ]] && p=${p:1:-1} && printf -v p "${p//%/%%}"          # git writes an odd name as "a\"b", and printf reads that the same way
         _owl_under "${p%/}"; del+=("${found[@]}"); done < <("${g[@]}" clean -n "${k[@]}" -- "${args[@]}" 2>/dev/null) ;;
     reset)
-      _owl_has '' hard || return; _owl_only q '--hard|--quiet' || return
+      _owl_has '' hard || { _owl_git_blind x; return; }; _owl_only q '--hard|--quiet' || return
       (( ${#args[@]} > 1 )) && return
       [[ " $* " == *' -- '[^\ ]* ]] && { _owl_fails "git reset --hard takes no files"; return; }
       b=${args[0]:-HEAD}; "${g[@]}" rev-parse -q --verify "$b^{commit}" &>/dev/null || { _owl_fails "$b is not a commit here"; return; }
@@ -1694,18 +2809,22 @@ _owl_git() {
       what='throws away changes in'; a=$("${g[@]}" rev-list --count "$b..HEAD" 2>/dev/null)
       (( a )) && warn+=("drops $a commit$( (( a > 1 )) && echo s) from this branch") ;;
     checkout | restore)
-      if [[ $sub == checkout ]]; then [[ " $* " == ' -- '* || " $* " == ' . '* ]] || return; _owl_only '' '' || return
+      if [[ $sub == checkout ]]; then [[ " $* " == ' -- '* || " $* " == ' . '* ]] || { _owl_git_blind x; return; }; _owl_only '' '' || return
       else _owl_only W '--worktree' 'Ssp' || return; fi
       (( ${#args[@]} )) || return
       "${g[@]}" ls-files --error-unmatch -- "${args[@]}" &>/dev/null || { _owl_fails "git does not know all of these names, so it changes nothing"; return; }
       while IFS=$'\t' read -r _ _ p; do chg+=("$p"); done < <("${g[@]}" diff --relative --no-renames --no-ext-diff --no-textconv --numstat -- "${args[@]}" 2>/dev/null); what='throws away changes in' ;;
     branch)
-      _owl_has D '' || return
+      _owl_has D '' || { _owl_git_blind x; return; }
       for b in "${args[@]}"; do
         a=$("${g[@]}" rev-list --count "$b" --not --exclude="refs/heads/$b" --all 2>/dev/null) || { _owl_fails "there is no branch $b"; continue; }
         if (( a )); then warn+=("$b has $a commit$( (( a > 1 )) && echo s) that exist nowhere else"); else note+=("$b is fully merged, nothing is lost"); fi
       done ;;
   esac
+}
+_owl_git_blind() { # words after it : says so, unless the name is still being typed and git doesn't know it, not even as an alias
+  [[ ! $# && $OWL_OPEN && $at_end && $'\n'$(git --list-cmds=main,others,alias 2>/dev/null)$'\n' != *$'\n'"$sub"$'\n'* ]] && return
+  _owl_blind "no preview for git $sub yet"
 }
 END_OF_THIS_PART
 cat > "$1/install.bash" <<'END_OF_THIS_PART' || return
@@ -3192,6 +4311,8 @@ cat > "$1/sed.bash" <<'END_OF_THIS_PART' || return
 #     - port=80
 #   $ sed -i s/nothing/x/ app.conf
 #   $ sed s/old/new/ app.conf
+#   $ sed 's/old/new/w c.log' app.conf
+#   no preview: the script may touch other files or run commands
 #   $ sed -i s/a/b/ nofile
 #   nofile does not exist
 #   $ sed -i s/a/b/ old
@@ -3221,7 +4342,9 @@ _owl_sed() {
     done
   done
   [[ $script ]] || { opts+=(-e "${files[0]}"); script=${#files[@]} files=("${files[@]:1}"); }    # without -e the first name is the script, read after all options
-  [[ $in_place ]] || { last=unknown; return; }; [[ $script ]] && (( ${#files[@]} )) || return
+  [[ $in_place ]] || { # without -i, only w and e in the script can change something
+    last=unknown; [[ "${opts[*]}" == *[wWe]* && $(LC_ALL=C sed --sandbox "${opts[@]}" </dev/null 2>&1) == *sandbox* ]] && why="the script may touch other files or run commands"; return
+  }; [[ $script ]] && (( ${#files[@]} )) || return
   [[ $suffix == *[*/]* ]] && { why="a backup name with * or / is not covered yet"; return; }
   sed --sandbox "${opts[@]}" </dev/null &>/dev/null || { why="sed would report an error, or the script touches other files"; return; }
   for f in "${opts[@]}"; do                                              # q and Q end sed for the files after this one too
@@ -4448,175 +5571,193 @@ fi
 END_OF_THIS_PART
 }
 file_ready_made() { base64 -d <<'END_OF_THIS_PART' | gzip -dc
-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
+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
 END_OF_THIS_PART
 }
 
@@ -4625,7 +5766,7 @@ END_OF_THIS_PART
 loads() { bash --norc -c 'enable -f "$1/bashowl.so" bashowl' x "$1" 2>/dev/null; }
 
 unpack() { # folder : writes the program there and checks that this bash can load it
-  mkdir "$1/rules" && file_rules "$1/rules" && file_engine > "$1/engine.bash" && file_loader > "$1/bashowl.bash" || return 1
+  mkdir "$1/rules" && file_rules "$1/rules" && file_commands > "$1/commands.txt" && file_engine > "$1/engine.bash" && file_loader > "$1/bashowl.bash" || return 1
   local cc; cc=$(command -v gcc || command -v cc || command -v clang)
   if [ -n "$cc" ]; then
     file_c > "$1/bashowl.c"
@@ -4693,7 +5834,7 @@ END
 install_it() {
   local home=${XDG_DATA_HOME:-$HOME/.local/share}/bashowl f short
   new_folder; mkdir -p "$home" || fail "Could not create $home."
-  for f in bashowl.so engine.bash bashowl.bash; do   # replace each file in one step: open shells may be using it
+  for f in bashowl.so commands.txt engine.bash bashowl.bash; do   # replace each file in one step: open shells may be using it
     cp "$folder/tool/$f" "$home/.$f.new" && mv -f "$home/.$f.new" "$home/$f" || fail "Could not write to $home."
   done
   # Shells that are open notice the new engine.bash, and stop before they mix the old one with new rules.

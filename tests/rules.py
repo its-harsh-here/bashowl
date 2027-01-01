@@ -92,7 +92,7 @@ def check(name, src):
 if __name__ == '__main__':
     asked = sys.argv[1:] or names()
     with tempfile.TemporaryDirectory(prefix='bashowl-') as src:
-        for f in ('src/bashowl.so', 'src/engine.bash'):
+        for f in ('src/bashowl.so', 'src/engine.bash', 'src/commands.txt'):
             shutil.copy(f'{ROOT}/{f}', src)
         shutil.copytree(RULES, src + '/rules')
         if not os.getuid():  # root never meets a permission problem, so go on as "nobody", as tests/truth.py does

@@ -43,12 +43,16 @@ with `make deb`, which needs `debhelper`. `bashowl off` turns it off in one term
 | `tar` | which files an archive would replace or create, and which archive a new one overwrites |
 | `git reset --hard`, `git checkout --`, `git restore`, `git branch -D` | the edits or commits that would be lost |
 | `kill`, `pkill`, `killall` | which programs would stop |
+| `./install.sh`, `bash -c '...'`, `curl ... \| bash`, `ssh` | what would run, and that nobody can know in advance what it does |
+| anything else that may change something | that there is no preview for it yet |
+
+When it shows nothing, the command changes nothing, as with `ls`, `cat`, `date` or `git status`.
 
 <!-- made by make lists: numbers -->
 
-Our list has 838 commands: all that a standard Debian 13 installs, and 38 more. 368 of them change nothing,
-so showing nothing is right. Of the other 470, none are complete, 32 are previewed but not with every option, and 438 show
-nothing yet. [docs/coverage.md](docs/coverage.md) has them all.
+Our list has 839 commands: all that a standard Debian 13 installs, and 39 more. 368 of them change nothing,
+so showing nothing is right. Of the other 471, none are complete, 32 are previewed but not with every option, and for 439
+one line says that there is no preview yet. [docs/coverage.md](docs/coverage.md) has them all.
 
 <!-- end -->
 
@@ -82,17 +86,19 @@ These are the numbers for the code as it is now:
 Deletions are `rm`, `rmdir`, `unlink`, `shred`, `find -delete` and `git clean`. Almost half of all commands come from a fixed list of old mistakes, and the rest are random.
 [The latest runs](https://github.com/bashowl/bashowl/actions/workflows/check.yml) show their own numbers, which differ a little each time.
 
-On each system, every run also types into a real terminal: previews and everyday keys, 42 setups with options, traps and prompts of their own, 900 random
+On each system, every run also types into a real terminal: previews, a line for every command in our list, everyday keys, 44 setups with options, traps and prompts of their own, 900 random
 keys next to a plain bash, the tools named above, empty variables with `rm`, what `rm` really asks, and folders where a disk is attached.
 
 `make check` is the short version for your own computer. It takes 15 seconds and leaves out commands that delete files.
 
 ## Known limits
 
-- For a command it doesn't know, such as `sudo apt remove`, it shows nothing. So an empty screen does not mean the command is harmless.
+- Most commands have no preview yet. For those, such as `sudo apt remove`, one dim line says so.
+- It goes by the name of a command, and can't notice when a program of your own has the name of a harmless one, such as `ls`.
+- Code inside another command, as in `bash -c 'rm x'`, `xargs rm` and `$(rm x)`, is named but not looked into yet.
 - There may be wrong previews nobody has found yet. [docs/coverage.md](docs/coverage.md) lists the ones we know of, and every
   command with what works.
-- Not covered yet: loops, `if`, brackets, here-documents, and some options, such as `cp --reflink` and `truncate -o`.
+- Not covered yet: loops, `if`, brackets, several lines at once, and some options, such as `cp --reflink` and `truncate -o`.
 - In `a && b`, both parts are judged on your files as they are now.
 - It stops counting at 5,000 files and says "at least".
 - With [ble.sh](https://github.com/akinomyoga/ble.sh) it shows nothing, because ble.sh draws the line itself. `bashowl status` says so.

@@ -434,10 +434,34 @@ def one_cmd():
         + ['install', 'ln', 'ln']
         + ['sed'] * 3
         + ['chmod', 'chmod', 'chown', 'chown', 'chgrp', 'touch', 'touch', 'mkdir', 'mkdir', 'mktemp', 'mkfifo', 'mknod', 'truncate', 'truncate', 'tar', 'redir', 'redir', 'chain', 'two', 'two', 'dd', 'tee']
+        + ['silence'] * 3
         + (['git'] * 2 if GIT else [])
         + (['rm'] * 5 + ['rmdir', 'rmdir', 'unlink', 'shred', 'shred'] + ['find'] * 3 + (['clean'] if GIT else []) if A.removals else [])
     )
     k = R.choice([x for x in kinds if x in A.only.split(',')] if A.only else kinds)
+    if k == 'silence':  # commands that mostly read, but can write or run something too. Nothing shown must mean nothing changed
+        f = lambda: R.choice(['a.log', 'b.log', 'notes.txt', 'src/main.c', 'new.txt', '$file', 'nofile', 'link.txt'])
+        tool = R.choice(['sort', 'sort', 'uniq', 'shuf', 'awk', 'awk', 'sed', 'sdiff', 'less', 'date'])
+        if tool == 'sort':
+            c = mix(options(['-r', '-n', '-u', '-k 2', '-k2,2n', '-t ,', '-t:', '-s', '-c', '--key=1', '--reverse'], ['-o new.txt', '-o a.log', '-oa.log', '--output=new.txt', '--outp a.log', '-ro b.log']), names([1, 1, 2]))
+        elif tool == 'uniq':
+            c = mix(options(['-c', '-d', '-i', '-u', '-f 1', '-s2', '-w 3', '--count', '--skip-fields=1']), [f() for _ in range(R.choice([1, 1, 2, 2]))])
+        elif tool == 'shuf':
+            c = mix(options(['-n 2', '-n1', '-r -n 3', '--head-count=1'], ['-o new.txt', '-o a.log', '--output=b.log']), [f()])
+        elif tool == 'awk':
+            program = R.choice(['{print $1}', 'NR == 2', '{print > "new.txt"}', '{print >> "a.log"}', '{print | "cat > new.txt"}', 'BEGIN {system("echo hi > new.txt")}', '$1 < 3 {n++} END {print n}', '{print $1, v}'])
+            c = mix(options(['-F:', '-F ,', '-v v=1']), []) + f" '{program}' {f()}"
+        elif tool == 'sed':
+            c = mix(options(['-n', '-E', '-s', '-u', '-z']), []) + ' ' + R.choice(['s/e/we/', '5p', "'s/e/E/w new.txt'", "'$!d'", "'w a.log'", "'1e echo hi > new.txt'", "'/x/,$d;s/a/w/'"]) + ' ' + ' '.join(names([1, 2]))
+        elif tool == 'sdiff':
+            c = mix(options(['-s', '-w 80', '-l'], ['-o new.txt']), [f(), f()])
+        elif tool == 'less':
+            c = mix(options(['-N', '-S', '-onew.txt', '--log-file=new.txt']), [f()])
+        else:
+            c = mix(options(['-u', '-R', '+%F', '-d tomorrow', '-r a.log', '--date=now']), [])
+        c = f'{tool} {c}'.replace(' -- ', ' ')
+        c = R.choice([c] * 5 + [f'cat {f()} | {c}', f'nice {c}', f'timeout 5 {c}', f'echo {f()} | xargs {c}', f'bash -c {shlex.quote(c)}', f'echo $({c})', f'cat <({c})', f'x=$({c})', f'{c} | cat', f'{c} | uniq'])
+        return k, c + R.choice([''] * 3 + [' > new.txt', ' >> a.log', ' || echo hi > after'])
     if k in ('mv', 'cp', 'install', 'ln'):
         keep = ['-b', '-b', '--backup', '--backup=numbered', '--backup=simple', '--backup=t', '-S .x', '--suffix=.x', '--backup=existing']
         into = ['-t docs', '--target-directory=src', '-t other', '-tbuild', '-t link', '-t nodir', '-T', '-T', '--no-target-directory']
@@ -1157,6 +1181,15 @@ KNOWN = {
         '$move b.log docs',
         '$none mv a.log c.log',
     ],
+    'silence': [  # showing nothing must mean that nothing changes
+        'sort notes.txt',
+        'sort -k 1 -t , notes.txt | uniq -c',
+        "awk '{print $1}' a.log",
+        'sed s/a/b/ notes.txt',
+        'cat a.log | sort | uniq > b.log',
+        'echo $((1 + 2)) > b.log',
+        'cat <<< hi > b.log',
+    ],
     'no words': [  # a command with nothing after it, which mostly is an error
         *(f'{c} {then} cp a.log new.txt' for c in ('mv', 'cp', 'chmod', 'sed', 'tar', 'git', 'kill', 'dd', 'tee', 'find') for then in ('&&', '||')),
     ],
@@ -1455,6 +1488,7 @@ KNOWN_REMOVALS = {
     ],
 }
 KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
+    'silence': ['echo $(uniq a.log new.txt) >> nodir/x', 'x=$(uniq a.log new.txt) > nodir/x', 'cat <(uniq a.log new.txt) < nofile'],  # the part inside runs first, and then bash can't open the file
     'install': ['install -C -p a.log b.log', 'install -s a.log new', 'install -s nofile a.log -t docs', 'install -s --strip-program=x a.log new', 'install -d -m g=u src',
                 'install -d -m 600 .', 'install -d -m 600 src src/.', 'install -d -m 600 src link/inc', 'install -d -m 600 new src/../new/deep new/x', 'install -d -m u=r src/../nodir nodir/x',
                 'install -C a.log other/a.log docs', 'install -C notes.txt ./notes.txt build'],
@@ -1829,7 +1863,7 @@ def one(job):
             for x in [x for x in a if x == s_ or x.startswith(s_ + '/')]:
                 dele.add(x)
                 came[t_ + x[len(s_) :]] = x
-        elif z[0] == 'why' or l.startswith('no preview'):
+        elif z[0] in ('why', 'blind') or l.startswith('no preview'):
             refuse = True
     # without running it: cp -rL link src, for one, makes folders inside each other until the name is too long to read back
     if refuse and wanted != 'right':
@@ -1904,6 +1938,8 @@ def one(job):
                     good = z[2] == {(0, 0): 'permissions on', (1, 0): 'the owner of', (0, 1): 'the group of', (1, 1): 'the owner and group of'}[o[3] != n[3], o[4] != n[4]]
         if k in ('chown', 'chgrp', 'truncate') and any(x in e and a[x][2] & ~e[x][2] & 0o6000 for x in chg) != ('will no longer run' in out):
             return k, 'wrong', a != b, c, 'the warning about the rights of its owner is missing, or there is no reason for it'
+    elif k == 'silence' and ' >> ' in c:  # what ends with an error may add nothing to the file
+        good = not dele and made == fresh and diff <= chg
     elif k in ('redir', 'dd', 'tee'):
         good = dele == gone and made == fresh and diff <= chg and all(x in a for x in chg)
     elif k.startswith('tar'):  # what it unpacks may be the same as what was there, but then it was still written

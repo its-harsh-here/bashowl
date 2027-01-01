@@ -68,7 +68,7 @@ jobs:
         run: python3 tests/mounts.py $IMAGE | tee -a numbers
       - name: Typing in a real terminal
         if: ${{ !cancelled() }}
-        run: make -j3 -O -k live.$IMAGE setups.$IMAGE mirror.$IMAGE | tee -a numbers
+        run: make -j3 -O -k live.$IMAGE setups.$IMAGE mirror.$IMAGE lines.$IMAGE | tee -a numbers
       - name: Next to bash-completion, fzf, starship, bash-preexec and ble.sh
         if: ${{ !cancelled() }}
         run: make beside.$IMAGE | tee -a numbers

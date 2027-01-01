@@ -32,10 +32,9 @@ have to remember to ask. bashowl shows the answer without being asked. I
 searched Debian's package names and the WNPP list and found no package
 that does this.
 
-What it cannot do yet: 0.0 is an early prototype. For a command it does
-not know, such as "apt remove", it shows nothing, so silence does not mean
-that a command is harmless. docs/coverage.md in the repository lists
-every command and what works. I will ask for an upload only when it is
+What it cannot do yet: 0.0 is an early prototype. For most
+commands, such as "apt remove", it only says that there is no preview yet.
+docs/coverage.md in the repository lists every command and what works. I will ask for an upload only when it is
 stable and somebody outside the project has reviewed it.
 
 How it works: it is a plugin that bash loads with "enable -f". It uses

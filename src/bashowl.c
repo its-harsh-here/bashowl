@@ -54,6 +54,7 @@ extern void *make_new_array_variable(char *), *bind_array_element(void *, intmax
 extern int parse_and_execute(char *, const char *, int), subshell_environment;
 extern void without_job_control(void), restore_original_signals(void), setifs(void *);
 extern int change_flag(int, int), function_trace_mode, error_trace_mode, unbound_vars_is_error, place_keywords_in_env;
+extern void *find_function(const char *);
 extern void *shell_variables, *global_variables, *find_variable(const char *), *bind_variable(const char *, char *, int);
 extern int variable_context;
 extern char *get_string_value(const char *);
@@ -70,6 +71,7 @@ extern WORD_LIST *make_word_list(WORD_DESC *, WORD_LIST *), *expand_words(WORD_L
 static int enabled, job = -1, nrows, stale, drawn, strict;
 static pid_t worker;
 static char *home, *source, *engine, *commands;    /* the folder of engine.bash, its path and its text, and the commands that have a rule: /cp/mv/rm/ */
+static char *kinds;                                /* every command in commands.txt with its kind: /ls 4/mv 1/ */
 static struct stat seen;                           /* engine.bash as it was when we read it */
 static char row[ROWS][ROW_BYTES], tint[ROWS], *last, inbox[65536];
 static size_t have;
@@ -92,12 +94,30 @@ static char *resolve(const char *line) {
 
 static int is_rule(const struct dirent *e) { size_t n = strlen(e->d_name); return n > 5 && *e->d_name != '.' && !strcmp(e->d_name + n - 5, ".bash"); }
 
-/* Reads engine.bash, and the names of the rules in the folder next to it. Only the copies of the shell run any of it, so that its
+/* Keeps the name and the kind from each line of commands.txt. */
+static char *read_kinds(const char *dir) {
+  char *path = NULL, *line = NULL, *list = NULL, *end; size_t room = 0, size = 0, n; int any = 0; FILE *f = NULL, *out;
+  if (asprintf(&path, "%s/commands.txt", dir) > 0) { f = fopen(path, "re"); free(path); }
+  if (!f) return NULL;
+  if ((out = open_memstream(&list, &size))) {
+    fputc('/', out);
+    while (getline(&line, &room, f) > 0) {          /* no sscanf: a plugin built with a new C library would then not load on an older system */
+      n = strcspn(line, " "); end = line + n + strspn(line + n, " ");
+      if (*line != '#' && n && *end >= '1' && *end <= '5') { fprintf(out, "%.*s %c/", (int)n, line, *end); any = 1; }
+    }
+    fclose(out);
+  }
+  free(line); fclose(f);
+  if (!any) { free(list); return NULL; }
+  return list;
+}
+
+/* Reads engine.bash, commands.txt, and the names of the rules in the folder next to it. Only the copies of the shell run any of it, so that its
  * functions never show up in the real one, and a copy opens only the rules it needs. The folder is kept as a full path: with a
  * relative one, "cd" would lead to the rules of somebody else. */
 static int read_engine(const char *path) {
   const char *name = strrchr(path, '/'); char *dir = name ? strndup(path, name - path + 1) : strdup("./"), *full = realpath(dir, NULL);
-  char *where = NULL, *file = NULL, *text = NULL, *list = NULL; size_t room = 0, size = 0; ssize_t n = -1; int i, rules = 0;
+  char *where = NULL, *file = NULL, *text = NULL, *list = NULL, *all = NULL; size_t room = 0, size = 0; ssize_t n = -1; int i, rules = 0;
   struct stat st; struct dirent **e = NULL; FILE *f, *out;
   name = name ? name + 1 : path;
   if (full && asprintf(&file, "%s/%s", full, name) > 0 && (f = fopen(file, "re"))) {
@@ -112,9 +132,10 @@ static int read_engine(const char *path) {
   }
   for (i = 0; i < rules; i++) free(e[i]);
   free(e); free(dir); free(where);
-  if (!size) { free(full); free(file); free(text); free(list); return 0; }
-  free(home); free(source); free(engine); free(commands);
-  home = full; source = file; engine = text; commands = list; seen = st;
+  if (size) all = read_kinds(full);
+  if (!all) { free(full); free(file); free(text); free(list); return 0; }
+  free(home); free(source); free(engine); free(commands); free(kinds);
+  kinds = all; home = full; source = file; engine = text; commands = list; seen = st;
   return 1;
 }
 
@@ -124,25 +145,23 @@ static int outdated(void) {
   return stat(source, &st) || st.st_ino != seen.st_ino || st.st_size != seen.st_size || st.st_mtim.tv_sec != seen.st_mtim.tv_sec || st.st_mtim.tv_nsec != seen.st_mtim.tv_nsec;
 }
 
-/* Cheap check, so that most lines never start a worker at all. */
-static int listed(const char *w, size_t len) {
-  char name[NAME_MAX + 3];
-  if (!len || len > NAME_MAX) return 0;
-  snprintf(name, sizeof name, "/%.*s/", (int)len, w);
-  return strstr(commands, name) != NULL;
+/* The kind of a command, as in commands.txt, or 0 for one that is not in it. */
+static int kind_of(const char *w, size_t len) {
+  char name[NAME_MAX + 3]; const char *at;
+  if (!kinds || !len || len > NAME_MAX || memchr(w, '/', len) || memchr(w, ' ', len)) return 0;
+  snprintf(name, sizeof name, "/%.*s ", (int)len, w);
+  return (at = strstr(kinds, name)) ? at[len + 2] - '0' : 0;
 }
 
+/* Cheap check, so that most lines never start a worker at all: one command that only reads, with nothing in the line that could do more. */
 static int worth_a_look(const char *s) {
-  if (strchr(s, '>')) return 1;
-  while (commands && *s) {
-    size_t n; const char *slash, *w;
-    s += strspn(s, " \t;&|(\\");
-    n = strcspn(s, " \t;&|()");
-    for (w = s, slash = s; slash < s + n; slash++) if (*slash == '/') w = slash + 1;
-    if (s[n] && listed(w, s + n - w)) return 1;
-    s += n; if (*s) s++;
-  }
-  return 0;
+  char name[NAME_MAX + 1]; size_t n;
+  s += strspn(s, " \t");
+  if (!*s) return 0;
+  n = strcspn(s, " \t");
+  if (n > NAME_MAX || strpbrk(s, ";&|<>()`\n") || strstr(s, "${") || kind_of(s, n) != 4) return 1;
+  snprintf(name, sizeof name, "%.*s", (int)n, s);
+  return find_function(name) || strstr("/file/jobs/less/ss/", name);    /* these four can do more with some options */
 }
 
 static int name_char(int c) { return c == '_' || (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z'); }
@@ -185,6 +204,29 @@ static int vet(const char *w, char *blank, size_t room) {
   return quote ? 2 : 0;
 }
 
+/* Would bash run a command while it reads this word, as with $(...), `...` or <(...)? When in doubt, yes. */
+static int runs_code(const char *w) {
+  int quote = 0; const char *s, *e;
+  for (s = w; *s; s++) {
+    if (quote == '\'') { if (*s == '\'') quote = 0; continue; }
+    if (quote == 'C') { if (*s == '\\' && s[1]) s++; else if (*s == '\'') quote = 0; continue; }
+    if (*s == '\\') { if (!*++s) break; continue; }
+    if (*s == '"') { quote = quote ? 0 : '"'; continue; }
+    if (!quote && *s == '\'') { quote = '\''; continue; }
+    if (*s == '`' || (*s == '@' && s[1] == 'P' && s[2] == '}')) return 1;
+    if (!quote && (*s == '<' || *s == '>') && s[1] == '(') return 1;
+    if (!quote && *s == '$' && s[1] == '\'') { quote = 'C'; s++; continue; }
+    if (*s == '$' && s[1] == '(') {
+      int open = 1;
+      if (s[2] != '(') return 1;
+      for (e = s + 3; *e && open; e++) open += (*e == '(') - (*e == ')');   /* $((a b) c) is a command, and $((1 + 2)) a sum */
+      if (*e && *e != ')') return 1;
+      s += 2;
+    }
+  }
+  return 0;
+}
+
 /* Could this name, far down a long list, change the answer? An option can, and so can a name that ends with a slash, . or ..,
    the top of the system and what is right below it, and the home folder. */
 static int matters(const char *s) {
@@ -215,15 +257,28 @@ static int expand(const char *word, const char *before) {
 
 static int decline(const char *why) { printf("%sno preview: %s%s\n", find_variable("OWL_PLAIN") ? "" : "d\t", why, find_variable("OWL_PLAIN") ? "" : "\n="); fflush(stdout); return 0; }
 
+/* history_tokenize makes two words of $((1+2)), the second one a bracket. Puts that back on the first, if it stands right behind it in the line. */
+static int join(char **t, long i, const char *line, void *words, long at) {
+  const char *s; int open = 0; char *whole;
+  for (s = t[i - 1]; *s; s++) open += (*s == '(') - (*s == ')');
+  if (open != 1 || !strstr(t[i - 1], "$((") || asprintf(&whole, "%s)", t[i - 1]) < 0) return 0;
+  if (!strstr(line, whole)) { free(whole); return 0; }
+  t[i - 1] = t[i] = whole; bind_array_element(words, at - 1, whole, 0);
+  return 1;
+}
+
 /* Runs in the copy. The copy must never run the user's traps, or trip over options such as "set -e". */
 static int run_engine(const char *line) {
-  static const char off[] = "euxv"; char **t = history_tokenize(line); long i;
+  static const char off[] = "euxv"; char **t = history_tokenize(line); const char *c; long i, at = 0, lines = 0;
   function_trace_mode = error_trace_mode = 0;       /* so that the next line drops every trap */
   restore_original_signals(); without_job_control(); subshell_environment = 0x8;
   strict = unbound_vars_is_error; expand_aliases = 0;   /* aliases in the line are already resolved; ours must not change */
   for (i = 0; off[i]; i++) change_flag(off[i], '+');
   void *words = make_new_array_variable(copy("OWL_TOK"));
-  for (i = 0; t && t[i]; i++) bind_array_element(words, i, t[i], 0);
+  for (i = 0; t && t[i]; i++) if (strcmp(t[i], ")") || !i || !join(t, i, line, words, at)) bind_array_element(words, at++, t[i], 0);
+  for (c = line + strspn(line, " \t\n"); *c; c++) if (*c == '\n' && c[strspn(c, " \t\n")]) lines++;
+  for (i = 0; t && t[i]; i++) for (c = t[i]; *c; c++) if (*c == '\n') lines--;
+  if (lines > 0) return decline("more than one line is not covered yet");   /* history_tokenize drops the line breaks between words */
   if (place_keywords_in_env) return decline("set -k is on");   /* it takes x=y away from the command, wherever it stands */
   if (!engine) return decline("bashowl has not been switched on here");
   if (outdated()) return decline("bashowl was updated or removed, so open a new terminal");
@@ -254,6 +309,7 @@ static void start(const char *line) {
     if (p[0] > 2) close(p[0]);
     if (p[1] > 2) close(p[1]);
     if (null > 2) close(null);
+    if (*line && !strchr(" \t", line[strlen(line) - 1])) bind_variable("OWL_OPEN", "1", 0);   /* the last word may still grow */
     run_engine(line);
     _exit(0);
   }
@@ -445,12 +501,18 @@ static void show_help(void) {
 static int say(WORD_LIST *args) {
   const char *verb = args ? args->word->word : "status";
   if (!strcmp(verb, "on") && args->next && !read_engine(args->next->word->word)) {
-    fprintf(stderr, "bashowl stays off: %s or the folder rules next to it is missing or damaged\n", args->next->word->word); return 1;
+    fprintf(stderr, "bashowl stays off: %s, commands.txt or the folder rules next to it is missing or damaged\n", args->next->word->word); return 1;
   }
   if (!strcmp(verb, "on")) { rl_getc_function = on_wait; rl_deprep_term_function = on_finish; enabled = 1; return 0; }
   if (!strcmp(verb, "off")) { off(); return 0; }
   if (!strcmp(verb, "status")) { printf("bashowl is %s\n", !enabled ? "off" : ble() ? "on, but can't show anything while ble.sh draws the line" : "on"); return 0; }
   if (!strcmp(verb, "expand") && args->next) return expand(args->next->word->word, args->next->next ? args->next->next->word->word : NULL);   /* used by the engine */
+  if (!strcmp(verb, "kind") && args->next) return kind_of(args->next->word->word, strlen(args->next->word->word));   /* and these two */
+  if (!strcmp(verb, "runs")) {
+    void *reply = find_variable("reply");
+    for (args = args->next; args && reply; args = args->next) if (runs_code(args->word->word)) { bind_array_element(reply, 0, args->word->word, 0); return 0; }
+    return 1;
+  }
   if (!strcmp(verb, "explain") && args->next && !args->next->next) {    /* without quotes only the first word would be looked at */
     char *line = resolve(args->next->word->word); pid_t kid; int st = 1; sigset_t child, before;
     sigemptyset(&child); sigaddset(&child, SIGCHLD);

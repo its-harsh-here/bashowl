@@ -90,8 +90,8 @@ def texts(standard, more):
         },
         'README.md': {
             'numbers': f'Our list has {len(both)} commands: all that a standard Debian 13 installs, and {len(more)} more. {count(both, "4")[0]} of them change nothing,\n'
-            f'so showing nothing is right. Of the other {yes + partly + no}, {yes or "none"} are complete, {partly} are previewed but not with every option, and {no} show\n'
-            'nothing yet. [docs/coverage.md](docs/coverage.md) has them all.',
+            f'so showing nothing is right. Of the other {yes + partly + no}, {yes or "none"} are complete, {partly} are previewed but not with every option, and for {no}\n'
+            'one line says that there is no preview yet. [docs/coverage.md](docs/coverage.md) has them all.',
         },
     }
 

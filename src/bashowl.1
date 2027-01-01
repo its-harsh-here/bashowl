@@ -54,7 +54,7 @@ Say whether it is on.
 .BI "bashowl explain \(aq" command \(aq
 Print the preview of one command, without running it.
 Put the command in quotes.
-It prints nothing when there is nothing to show.
+It prints nothing when the command changes nothing.
 .TP
 .B bashowl help
 Show a short help text.
@@ -122,6 +122,9 @@ Switches it on. This is the file to load in
 .I /usr/share/bashowl/engine.bash
 Works out the previews.
 .TP
+.I /usr/share/bashowl/commands.txt
+Every command it knows, and whether that one only reads.
+.TP
 .I /usr/share/bashowl/rules
 One file for each command it previews. It is read only when you type that command.
 .TP
@@ -137,10 +140,13 @@ This is an early prototype.
 The previews help you notice mistakes.
 They do not replace backups.
 .PP
-For a command it doesn't know, such as
+When it shows nothing, the command changes nothing, as far as it knows.
+For one without a preview, such as
 .BR "sudo apt remove" ,
-it shows nothing.
-So an empty screen does not mean that the command is harmless.
+a line says so, and for one that runs other code, such as
+.BR ./install.sh ,
+a line says what would run.
+It goes by the name, so it can't notice when a program of your own has the name of a harmless one.
 .PP
 Loops,
 .BR if ,

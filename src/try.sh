@@ -24,6 +24,10 @@ file_engine() { cat <<'END_OF_THIS_PART'
 @@ src/engine.bash
 END_OF_THIS_PART
 }
+file_commands() { cat <<'END_OF_THIS_PART'
+@@ src/commands.txt
+END_OF_THIS_PART
+}
 file_rules() { # folder : one file for each command
 @@rules
 }
@@ -41,7 +45,7 @@ END_OF_THIS_PART
 loads() { bash --norc -c 'enable -f "$1/bashowl.so" bashowl' x "$1" 2>/dev/null; }
 
 unpack() { # folder : writes the program there and checks that this bash can load it
-  mkdir "$1/rules" && file_rules "$1/rules" && file_engine > "$1/engine.bash" && file_loader > "$1/bashowl.bash" || return 1
+  mkdir "$1/rules" && file_rules "$1/rules" && file_commands > "$1/commands.txt" && file_engine > "$1/engine.bash" && file_loader > "$1/bashowl.bash" || return 1
   local cc; cc=$(command -v gcc || command -v cc || command -v clang)
   if [ -n "$cc" ]; then
     file_c > "$1/bashowl.c"
@@ -109,7 +113,7 @@ END
 install_it() {
   local home=${XDG_DATA_HOME:-$HOME/.local/share}/bashowl f short
   new_folder; mkdir -p "$home" || fail "Could not create $home."
-  for f in bashowl.so engine.bash bashowl.bash; do   # replace each file in one step: open shells may be using it
+  for f in bashowl.so commands.txt engine.bash bashowl.bash; do   # replace each file in one step: open shells may be using it
     cp "$folder/tool/$f" "$home/.$f.new" && mv -f "$home/.$f.new" "$home/$f" || fail "Could not write to $home."
   done
   # Shells that are open notice the new engine.bash, and stop before they mix the old one with new rules.

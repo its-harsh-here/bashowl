@@ -8,8 +8,8 @@ It installs bashowl into a scratch folder, because "make install" finishes the m
 import glob, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# These exist, but aren't for people: the engine asks the plugin with "expand", and the tests read BASHOWL_RAW.
-INTERNAL = {'expand', 'BASHOWL_RAW'}
+# These exist, but aren't for people: the engine asks the plugin with "expand", "kind" and "runs", and the tests read BASHOWL_RAW.
+INTERNAL = {'expand', 'kind', 'runs', 'BASHOWL_RAW'}
 res = []
 
 
@@ -45,6 +45,8 @@ try:
     previews = {os.path.basename(f)[:-5] for f in glob.glob(ROOT + '/src/rules/*.bash')}
     check('the source is read correctly', {'on', 'off', 'explain'} <= words and settings and {'rm', 'mv'} <= previews)
 
+    needs = max(int(v) for v in re.findall(rb'GLIBC_2\.(\d+)', open(ROOT + '/src/bashowl.so', 'rb').read()))
+    check('the plugin also loads on Ubuntu 22.04, which has version 2.35 of the C library', needs <= 35, f'it needs 2.{needs}')
     shown = bash('bashowl help')
     check('bashowl help ends well', shown.returncode == 0, shown.stdout)
     manual = re.sub(r'(?m)^\.\\".*\n|\\f.|\\&', '', open(page).read()).replace(r'\-', '-').replace(r'\(aq', "'")

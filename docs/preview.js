@@ -208,6 +208,9 @@ const Preview = (() => {
       return !bad;
     };
 
+    const known = ['rm', 'mv', 'cp', 'chmod', 'sed', 'find', 'ls', 'cat', 'sort', 'echo', ''];
+    if (!known.includes(cmd) && (all.length || to || /\s$/.test(line))) return { ...st, why: `this demo does not know ${cmd}` };
+
     if (cmd === 'rm' && args.length && allow('rRfiv')) {
       const seen = new Set();
       for (const p of args) {

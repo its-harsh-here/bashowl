@@ -1,5 +1,5 @@
 # make            build the plugin (needs only gcc; no bash headers)
-# make check      compare the examples in the rules with their previews, ask in a folder with 100,000 files, ask for one with every option the rules list, compare 1,000 previews with what the commands really do, in scratch folders under /tmp, and check the help texts and the lists
+# make check      compare the examples in the rules with their previews, ask in a folder with 100,000 files, ask for one with every option the rules list, look whether every command that is not harmless shows a line, compare 1,000 previews with what the commands really do, in scratch folders under /tmp, and check the help texts and the lists
 # make lists     write the tables in docs/coverage.md and the numbers in the README from src/commands.txt
 # make check-debian   the same inside Debian 12, 13 and testing with git and sudo, and with commands that delete files (podman or docker)
 # make check-others   the same inside Ubuntu 22.04, Ubuntu 24.04 and Fedora
@@ -25,6 +25,7 @@ check: all
 	python3 tests/help.py
 	python3 tests/rules.py
 	python3 tests/many.py
+	python3 tests/lines.py
 	python3 tests/truth.py 1000
 
 DEBIAN := 12 13 testing
@@ -35,10 +36,10 @@ check-others: SYSTEMS = $(OTHERS)
 check-debian check-others: all
 	for v in $(SYSTEMS); do python3 tests/truth.py 1000 --image bashowl-test:$$v --removals || exit 1; done
 
-TYPING := $(foreach v,$(DEBIAN) $(OTHERS),live.$v setups.$v mirror.$v)
+TYPING := $(foreach v,$(DEBIAN) $(OTHERS),live.$v setups.$v mirror.$v lines.$v)
 check-typing: $(TYPING)
 $(TYPING): all
-	python3 tests/$(firstword $(subst ., ,$@)).py $(if $(filter mirror.%,$@),900 1) --image bashowl-test:$(patsubst mirror.%,%,$(patsubst setups.%,%,$(@:live.%=%)))
+	python3 tests/$(firstword $(subst ., ,$@)).py $(if $(filter mirror.%,$@),900 1)$(if $(filter lines.%,$@),--typed) --image bashowl-test:$(patsubst $(firstword $(subst ., ,$@)).%,%,$@)
 
 BESIDE := $(foreach v,$(DEBIAN) $(OTHERS),beside.$v)
 check-beside: $(BESIDE)
@@ -47,12 +48,13 @@ $(BESIDE): all
 
 try: docs/try-bashowl.sh
 
-docs/try-bashowl.sh: src/try.sh src/bashowl.c src/engine.bash $(wildcard src/rules/*.bash) src/bashowl.bash src/bashowl.so tools/pack.sh
+docs/try-bashowl.sh: src/try.sh src/bashowl.c src/engine.bash src/commands.txt $(wildcard src/rules/*.bash) src/bashowl.bash src/bashowl.so tools/pack.sh
 	sh tools/pack.sh > $@.new && bash -n $@.new && mv $@.new $@
 
 install: all
 	install -Dm644 src/bashowl.so    $(DESTDIR)$(PREFIX)/lib/bashowl/bashowl.so
 	install -Dm644 src/engine.bash      $(DESTDIR)$(PREFIX)/share/bashowl/engine.bash
+	install -Dm644 src/commands.txt     $(DESTDIR)$(PREFIX)/share/bashowl/commands.txt
 	install -d $(DESTDIR)$(PREFIX)/share/bashowl/rules
 	install -m644 src/rules/*.bash   $(DESTDIR)$(PREFIX)/share/bashowl/rules
 	install -Dm644 src/bashowl.bash  $(DESTDIR)$(PREFIX)/share/bashowl/bashowl.bash

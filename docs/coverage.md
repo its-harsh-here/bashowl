@@ -19,8 +19,9 @@ Every command a standard Debian 13 installs, what kind of command it is, and whe
 - **partly**: there is a preview, but not for every option in the manual page, or it isn't checked in every place yet. Most of the missing options are declined with a reason.
   The wrong previews we know of are listed below. More than 1,500 names at once get "at least" from `rm` and "no preview" from `mv`, `cp`,
   `install`, `ln`, `rmdir`, `unlink` and `shred`.
-- **no**: bashowl shows nothing at all. That is misleading, because silence should mean "this changes nothing". Fixing it is a box in
-  [PLAN.md](../PLAN.md), version 0.2.
+- **no**: one dim line says that there is no preview yet, or what would run. A command that isn't in this list gets such a line too. Uses that
+  only read show nothing, such as `date`, `sort a.txt` and `systemctl status`. bashowl knows these only for the more common commands, so for others
+  the line also comes when nothing would change. `python3 tests/lines.py` checks every command in this list.
 
 ## Known wrong previews
 
@@ -34,8 +35,8 @@ in it, links, and several `<` and `>` in one line. It finds only what it makes u
 
 ## Known silence that misleads
 
-`sudo apt remove vim`, `bash -c 'rm x'`, `nice rm x`, `git push --force` and `rsync --delete` can all lose
-something. All of them show nothing today.
+bashowl goes by the name of a command. When a program of your own is called `ls`, or `PATH` leads to another one, it can't notice. It does
+notice your own functions and aliases, and a path such as `./ls`.
 
 When a file has two names (a hard link), writing to one changes both. The preview shows only the one that was typed.
 
@@ -252,7 +253,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `eqn` | groff-base | 4 | yes |  |
 | `eval` | bash (built in) | 5 | no | makes later parts of the line "no preview" |
 | `ex` | vim-tiny | 5 | no | an editor: what changes is decided inside it |
-| `exec` | bash (built in) | 5 | no | a line that starts with it shows nothing |
+| `exec` | bash (built in) | 5 | no | makes later parts of the line "no preview" |
 | `exicyclog` | exim4-base * | 1 | no |  |
 | `exigrep` | exim4-base * | 4 | yes |  |
 | `exim` | exim4-daemon-light * | 5 | no |  |
@@ -868,7 +869,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 
 <!-- made by make lists: more -->
 
-38 commands: 0 yes, 3 partly, 35 no.
+39 commands: 0 yes, 3 partly, 36 no.
 
 | Command | Package | Kind | Today | Note |
 |---|---|---|---|---|
@@ -907,6 +908,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `unzstd` | zstd | 1 | no |  |
 | `update-grub` | grub2-common | 1 | no |  |
 | `update-initramfs` | initramfs-tools | 1 | no |  |
+| `vim` | vim | 5 | no | an editor: what changes is decided inside it |
 | `visudo` | sudo | 5 | no |  |
 | `zip` | zip | 1 | no |  |
 | `zstd` | zstd | 1 | no |  |

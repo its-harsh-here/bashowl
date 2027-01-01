@@ -25,6 +25,7 @@ and when a command is finished, and docs/decisions.md the choices already made.
 - The page's demo against the real tool: `node tests/demo.mjs`
 - After a change in src/commands.txt: `make lists` writes the tables in docs/coverage.md and the numbers in README.md
 - One preview as text: `make && bash --norc -c 'enable -f src/bashowl.so bashowl; bashowl on src/engine.bash; bashowl explain "mv a b"'`
+- Whether every command that isn't harmless shows a line: `python3 tests/lines.py` (part of `make check`), and typed: `python3 tests/lines.py --typed`
 - What the rules say about their options: `python3 tests/rules.py rm mv` (part of `make check`). Each command is one file in src/rules/.
 - The one-file version: `make try` writes docs/try-bashowl.sh. Rebuild it after every change in src/.
 
@@ -52,7 +53,7 @@ and when a command is finished, and docs/decisions.md the choices already made.
 
 - Never run what the user is typing, and never expand anything that could run code.
 - When unsure, set `why` and stop. Never guess, and never show nothing when something went wrong.
-- Silence must mean "this changes nothing". Today it can also mean "I don't know this command"; don't add more of that.
+- Silence must mean "this changes nothing". A rule that can't tell calls `_owl_blind` with one sentence, or sets `why`. It never just returns.
 - Never run sudo, not even `sudo -n`. Never ask for a password or read with more rights than the person has. Say "at least" when you
   can't see everything.
 - Ask another tool only if its manual promises that nothing changes, it needs no root and no network, it runs no code from the folder,
@@ -84,6 +85,10 @@ and when a command is finished, and docs/decisions.md the choices already made.
 - What a version number promises can be wrong: Ubuntu 24.04's coreutils 9.4 knows `--update=none-fail`, which came with 9.5. Ask `--help` for the option, as `_owl_offers` does.
 - git's messages are translated. Read them with LC_ALL=C.
 - `history_tokenize` splits `&>>` into `&>` and `>`.
+- `sscanf` and `strtol`, compiled on a new system, need its C library. The plugin then doesn't load on Debian 12, and neither does the ready-made one in docs/try-bashowl.sh.
+- history_tokenize drops line breaks between words, so two pasted lines look like one. And it cuts the last bracket off `$((1+2))`.
+- In `[[ $w == $x ]]`, a pattern `a|b` in `$x` works only as `@($x)`, and `case` knows such patterns only with extglob on.
+- An option whose value is optional, such as `journalctl -n`, doesn't take the next word with it. `journalctl -n --rotate` does rotate.
 - The random tests find only what they make up. They passed for `find . -name x -delete` while `find . -delete -name x` was wrong.
   When you add a command, build it from `options()`, `names()` and `mix()` in tests/truth.py: they give options in any order, the same
   file twice and a folder with what is in it. The first run with them found 34 wrong previews in 881.
