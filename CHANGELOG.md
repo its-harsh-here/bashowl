@@ -45,6 +45,7 @@ Wrong previews that are fixed:
 - `chmod 777` came with a warning, but `chmod a+w` and `chmod 666` let everybody change a file too. Now they all do.
 - `chmod 600 a.log; echo hi >> b.log` said "changes the end of 2 files". Each kind of change now has its own row.
 - `sudo rm /root/x` said that /root/x does not exist, when you only may not look inside /root. It now gets "no preview".
+- `chown -R` and `chgrp -R` with the same owner said nothing about a setgid file in a setgid folder. Linux takes that bit off the file.
 - `touch .//new` said that it creates /new. The row now names the file without the slash.
 - `rm -r folder` where a disk is attached inside: the preview showed the folder as gone. It stays, and rm ends with an error. In Ubuntu 22.04
   rm also has a bug there and leaves out the file after an empty disk. The preview says which one.

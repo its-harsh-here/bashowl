@@ -2376,7 +2376,7 @@ cat > "$1/chown.bash" <<'END_OF_THIS_PART' || return
 # options: -R, -c, -v, -f, -h, -H, -L, -P, --recursive, --changes, --verbose, --silent, --quiet, --dereference, --no-dereference,
 #     --from=:5, --preserve-root, --no-preserve-root, --reference=b.log
 # declined: --from=1 --from=2
-# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old closed; echo 1 > old/c.log; ln -s ../b.log old/link.log; ln -s a.log link; ln -s nowhere lost; echo x > 'my file'; cp a.log tool; chmod 4755 tool; chmod 0 closed
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old closed; echo 1 > old/c.log; ln -s ../b.log old/link.log; ln -s a.log link; ln -s nowhere lost; echo x > 'my file'; cp a.log tool; chmod 4755 tool; chmod 0 closed; mkdir own; echo x > own/tool; chmod 2755 own own/tool
 # examples:
 #   $ chown 1 a.log
 #   only root may give files to someone else, so chown will refuse
@@ -2397,6 +2397,9 @@ cat > "$1/chown.bash" <<'END_OF_THIS_PART' || return
 #   $ sudo chown 1 tool
 #   tool will no longer run with the rights of its owner or group
 #   changes the owner of 1 file (10 B): tool
+#   $ chown -R --reference=own own
+#   own/tool will no longer run with the rights of its owner or group
+#   changes permissions on 1 file (2 B): own/tool
 #   $ sudo chown 1. a.log
 #   no preview: write 1:, with a : instead of the dot
 #   $ sudo chown --from=1 2 a.log
@@ -2464,12 +2467,12 @@ _owl_chown_one() {
     [[ $ng == "$g" ]] || _owl_member "$ng" || { (( gives++ )) || note+=("you are not in that group, so $cmd will refuse"); last=fail; return; }
     [[ $t != [dl] && ! $drop ]] && (( m & 02000 )) && ! _owl_member "$g" && { why="$p belongs to a group you are not in"; return; }
   fi
-  [[ $nu != "$u" || $ng != "$g" || $drop ]] || { [[ $link ]] || like[$sig]=-; return; }
+  [[ $nu != "$u" || $ng != "$g" || $drop ]] || { [[ $link || $t != f ]] || like[$sig]=-; return; }   # a folder keeps its setgid bit, a file with the same mode doesn't
   _owl_stuck && return
   _owl_shows; chg+=("$show")
   if [[ $nu == "$u" && $ng == "$g" ]]; then what='permissions on'
   elif [[ $nu == "$u" ]]; then what='the group of'; elif [[ $ng == "$g" ]]; then what='the owner of'; else what='the owner and group of'; fi
-  _owl_mark; [[ $link || $drop ]] || like[$sig]=$what
+  _owl_mark; [[ $link || $drop || $t != f ]] || like[$sig]=$what
   [[ $drop ]] && { (( dropped++ )) || drops=$show; }
 }
 
