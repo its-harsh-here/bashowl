@@ -46,6 +46,7 @@ One line for each choice, newest last.
 - tests/images.py has the names of all test images and builds them, so that every test knows the same ones. Fedora means the newest one, because each is only supported for about a year.
 - Ubuntu and Fedora have their own `make check-others`, so that `make check-debian` keeps meaning the systems Debian's own package has to work on.
 - tests/empty.py uses the test images too, because Fedora's plain image has no `setpriv` to become an ordinary user with.
+- tests/empty.py lets its shell print what is left in two pieces. On GitHub half an answer once counted as the whole one, and now every run would notice that.
 - With ble.sh the plugin shows nothing and says so. Previews there would need a second way to draw them, through ble.sh's own functions.
 - The line about ble.sh in a new terminal comes only when ble.sh is loaded first. Later there is no safe moment to print it, because ble.sh already draws.
 - tests/beside.py compares two shells that both load the tool, one with bashowl and one without, so that a difference can only come from us.

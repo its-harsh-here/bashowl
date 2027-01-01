@@ -10,7 +10,7 @@ These commands delete whole systems, so nothing of this computer is inside the c
 shared, and there is no network.
 """
 
-import concurrent.futures, fcntl, os, pty, shutil, struct, subprocess, sys, termios
+import concurrent.futures, fcntl, os, pty, re, shutil, struct, subprocess, sys, termios
 import pyte
 import images
 from live import SRC, T
@@ -57,11 +57,12 @@ CASES = {
     ],
 }
 
+# left prints its answer in two pieces. On a busy computer that happens by itself, so the test has to wait for the whole line.
 START = r"""
 useradd -m me; mkdir /home/me/build; echo 1 > /home/me/a.log; echo 2 > /home/me/build/a.o; echo 3 > /srv/theirs
 cat > /home/me/.bashrc <<'RC'
 PS1='> '; unset x; y=
-left() { local f l=; for f in /home/me/a.log /home/me/build /srv/theirs; do [[ -e $f ]] && l+=" ${f##*/}"; done; echo "left:$l."; }
+left() { local f l=; for f in /home/me/a.log /home/me/build /srv/theirs; do [[ -e $f ]] && l+=" ${f##*/}"; done; printf left:; read -rt 0.2; echo "$l."; }
 source /opt/bashowl/bashowl.bash
 RC
 chown -R me /home/me; cd /home/me; export HOME=/home/me
@@ -110,9 +111,10 @@ def one(image, user, line, want, stays):
             return f'expected {want}\n      on screen {rows(t, line)}'
         t.send('\r')
         t.type('left\r')
-        if t.wait(lambda x: 'left:' in x, 60) is None:
+        answer = lambda x: re.search(r'left:(.*)\.\n', x)  # the next line has begun, so all of it is there
+        if t.wait(answer, 60) is None:
             return 'no answer after Enter: ' + t.text()[-300:]
-        left = t.text().split('left:')[1].split('.\n')[0].rstrip('.').strip()
+        left = answer(t.text())[1].strip()
         return '' if left == stays else f'really left: "{left}", expected "{stays}"'
     finally:
         t.close()
