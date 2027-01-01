@@ -129,6 +129,8 @@ The random tests put `sudo`, `sudo -u NAME`, `doas`, `su -c`, `pkexec` or `bash 
 `make -j2 -O check-sudo` runs that on all six systems, and `run0` on the three that have it, in images with systemd. Your rule needs nothing for this. In all these tests, a
 stand-in for `sudo` and each of its relatives writes down whether a preview called it, and that must never happen.
 
+`make -j3 -O check-root` types the random commands in root's own shell, and the typing tests too.
+
 If you change how rows are drawn or when they appear, type into a real terminal too: `make -j9 -O check-typing` does that in all six
 systems, in about six minutes.
 

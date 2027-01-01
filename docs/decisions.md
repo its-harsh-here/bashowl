@@ -189,4 +189,5 @@ One line for each choice, newest last.
 - `sh -c '...'` is looked into only when nothing in it means something else in bash, because sh is dash on Debian.
 - `git`, `pkill` and `killall` behind `sudo -u NAME` are declined: git reads that user's settings, and the other two see other programs.
 - `run0` is tested in containers with systemd of their own, because it asks systemd to start the command. Debian 12 and Ubuntu don't have it.
+- In root's shell, the random tests leave out what root could change outside the scratch folder, such as `chmod 600 /etc/passwd`. For others these are refused, and that is tested.
 - A test puts a stand-in for `sudo` and each of its relatives first in `PATH`. Each writes down its calls, and one call fails the test.

@@ -134,11 +134,11 @@ For each box, the check is the list "When a command is finished" in CONTRIBUTING
 says "yes" for them.
 
 - [ ] `rm`, `rmdir`, `unlink`, `shred`, `mv`, `cp`, `install`, `ln` with all options, among them `cp -u -b --parents`, `mv -u -b` and `ln -sf`.
-  All options are done and compared with real runs. They also work behind `sudo` and its relatives. Open: root's shell, the third box of 0.6.
+  All options are done and compared with real runs. They also work behind `sudo` and its relatives, and in root's shell.
 - [ ] `chmod`, `chown`, `chgrp`, `touch`, `mkdir`, `mktemp`, `mkfifo`, `mknod`, `truncate`. They have previews, and the random tests also
-  run them with `sudo`, as another user and as root. What is missing is root's shell, the third box of 0.6.
+  run them with `sudo`, as another user and in root's shell.
 - [ ] `tar`: unpacking with `--strip-components` and only some files, and making or adding to an archive. All of it has a preview or a reason
-  why not. What is missing is root's shell, as above.
+  why not. It also works behind `sudo` and in root's shell.
 - [ ] `rsync`, with `--delete`, and `patch`.
 - [ ] `find -delete` and `-fprint`, and `sed` with all options, among them `sed -f -z`. All options have a preview or a reason why not.
   What is missing is the sudo box in 0.6, as above, and `find -exec`, which is a box in 0.5.
@@ -175,8 +175,8 @@ tool's own simulation or with recorded output, and the pull request says which. 
   needs systemd, so it has images of its own.
 - [x] bashowl never runs sudo, not even `sudo -n`, and never asks for a password. When it can't see everything it says "at least".
   Check: a fake `sudo` that writes down every call stays empty through all tests, and a preview of a folder the person may not open says "at least".
-- [ ] It can stay on in root's shell.
-  Check: all tests pass as root too, inside a container.
+- [x] It can stay on in root's shell.
+  Check: all tests pass as root too, inside a container. `make check-root` does that.
 - [ ] Root inside a container such as podman has fewer rights: it can't change files whose owner the container doesn't know, or give files to such a user.
   Previews with `sudo` may not know that yet; nobody has tested it.
   Check: real runs in podman without root, with files of such an owner.

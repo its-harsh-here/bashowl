@@ -41,6 +41,8 @@ Behind `sudo` and its relatives:
 - When `sudo` can see more than you, as in a folder you may not open, the preview says "at least", or "no preview" and why.
 - `sudo mv a.log /root/` and `sudo cp a.log /root` showed what they do as if nothing could be in the way there. Now they say that you may not look inside /root.
 
+The random tests and the typing tests now also run in root's own shell.
+
 Silence now means that nothing changes:
 
 - A command without a preview shows one dim line: "no preview for apt yet", or "bashowl doesn't know aws, so it can't say what this does".

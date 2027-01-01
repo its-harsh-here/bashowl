@@ -13,6 +13,7 @@ and when a command is finished, and docs/decisions.md the choices already made.
 - All checks in Debian containers, with commands that delete files: `make check-debian` (needs podman or docker)
 - The same on Ubuntu 22.04, Ubuntu 24.04 and Fedora: `make check-others`
 - Behind sudo, doas, su, pkexec, run0 and `bash -c`, on every system: `make -j2 -O check-sudo` (needs podman or docker)
+- All of it in root's own shell, in containers: `make -j3 -O check-root` (needs podman or docker)
 - Typing in a real terminal: `python3 tests/live.py`, `python3 tests/setups.py`, `python3 tests/mirror.py 900 1` (need pyte: `sudo apt install python3-pyte`)
 - The same three inside containers of all six systems, 6 minutes: `make -j9 -O check-typing` (needs podman or docker, but not pyte)
 - Next to bash-completion, fzf, starship, bash-preexec and ble.sh, in the same containers, 5 minutes: `make -j2 -O check-beside`. With random keys:

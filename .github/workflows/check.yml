@@ -39,7 +39,7 @@ jobs:
   system:
     name: ${{ matrix.system }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -64,6 +64,9 @@ jobs:
       - name: Behind sudo, doas, su, pkexec and bash -c
         if: ${{ !cancelled() }}
         run: make sudo.$IMAGE | tee -a numbers
+      - name: In root's shell
+        if: ${{ !cancelled() }}
+        run: make root.$IMAGE | tee -a numbers
       - name: Empty variables and rm
         if: ${{ !cancelled() }}
         run: python3 tests/empty.py bashowl-test:$IMAGE | tee -a numbers
