@@ -174,3 +174,6 @@ One line for each choice, newest last.
 - `zstd --rm` with `-c`, or with `-o` and several files, gets no preview: zstd 1.4.8 in Ubuntu 22.04 deletes the files there and later versions don't.
 - `gzip -r` and `unzip` stop at 500 and 1,000 files and say "at least", because more would take longer than 300 ms.
 - The random tests run these tools on a terminal of their own, because most of them ask, and refuse to write to the screen, only there.
+- `tar` gets no preview with `-i` and `--delete`, because tar 1.35 stops there with an error, nor with `-O` and `--one-top-level`, because Ubuntu's and Fedora's tar still make the folder.
+- Runs on GitHub with tens of thousands of made-up `tar` commands found 17 wrong previews that 1,000 on each system had missed. A rule with many options needs them too.
+- `tar --remove-files` with a folder that can't go, and names after it, gets no preview once the archive passes 10 KB: tar then forgets to delete some of those names.

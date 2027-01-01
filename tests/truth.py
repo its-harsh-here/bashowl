@@ -418,15 +418,16 @@ def tar_cmd():
         opts += [R.choice(['-z', '--gzip', '--gunzip', '-I gzip'])] if f == 't.tgz' and R.random() < 0.6 else []
     elif job in 'cru':
         f = R.choice([f, 'new.tar', 'new.tar'] + (['a.log', 'src/new.tar', 'nodir/x', 'src', 'link.txt', 'lost', './new.tgz', 'new.tar.gz'] if job == 'c' else ['a.log', 'more.tar']))
-        opts += options(both + ['-h', '-S', '-l', '--ignore-failed-read', '--one-file-system', '--hard-dereference', '--owner=root', '--mode=a+r', '--mtime=2020-01-01', '--sort=name', '--sort=inode', '-H posix', '-H ustar', '--format=v7', '--posix', '--clamp-mtime'])
+        opts += options(both + ['-h', '-S', '-l', '-o', '--ignore-failed-read', '--one-file-system', '--hard-dereference', '--owner=root', '--mode=a+r', '--mtime=2020-01-01', '--sort=name', '--sort=inode', '-H posix', '-H ustar', '--format=v7', '--posix', '--clamp-mtime'])
         opts += [R.choice(pick)] * (R.random() < 0.3) + [R.choice(to)] * (R.random() < 0.15)
         if job == 'c':
             opts += R.choice([[], [], ['-z'], ['-a'], ['-z', '-a'], ['-W'], ['--backup'], ['--backup=t'], ['-I gzip'], ['--gzip'], ['-g snap'], ['--lzop']])
         opts += ['--remove-files'] if A.removals and R.random() < 0.25 else []
         words = names([1, 1, 2]) if R.random() < 0.93 else []
     elif job == 'delete':
-        opts, words = options(['-v', '--wildcards', '--totals', '--no-recursion', '--ignore-case']), [member() for _ in range(R.choice([1, 1, 2, 0]))]
+        opts, words = options(both + ['-o', '-l', '-S', '--wildcards', '--no-recursion', '--ignore-case']), [member() for _ in range(R.choice([1, 1, 2, 0]))]
     elif job == 'A':
+        opts = options(both + ['-o', '-l', '-S'])
         words = [R.choice(['more.tar', 'more.tar', 'dot.tar', 'dot.tar', 'nofile', 'src', 't.tgz'])] * R.choice([1, 1, 2, 0])
     else:
         words = [member()] * R.choice([0, 1])
@@ -1440,6 +1441,14 @@ KNOWN = {
         'echo hi | tee docs/new nodir/../docs/new nodir/x',
     ],
     'tar': [
+        'tar xwf more.tar --strip-components=9 src',  # nothing is left of any name, so it doesn't ask
+        'tar cwf new.tar -C nodir notes.txt || cp a.log new.txt',
+        'tar chf lost --backup a.log',
+        'tar chf link.txt --backup a.log',
+        'tar Af t.tar more.tar -S -H ustar || cp a.log new.txt',
+        'tar Af t.tar more.tar -o -S && cp a.log new.txt',
+        'tar rf new.tar -S -H v7 || cp a.log new.txt',  # wrong options count without names too
+        'tar rf new.tar -o -S docs && cp a.log new.txt',  # with -c these two don't go together
         'tar -C docs -xf t.tar -C img',
         'tar -C docs -xf t.tar -C docs',
         'tar --directory=other --file=t.tar -C docs --extract',
@@ -1642,6 +1651,7 @@ KNOWN_REMOVALS = {
         'zip -Y new a.log || cp a.log new.txt',
     ],
     'tar that deletes': [
+        'tar cf new.tar closed ~+/closed --remove-files || cp a.log new.txt',
         'tar cf new.tar --remove-files src && cp a.log new.txt',
         'tar cf src/new.tar --remove-files src || cp a.log new.txt',
         "tar cf new.tar --remove-files --exclude='*.h' src || cp a.log new.txt",
@@ -1974,6 +1984,21 @@ KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
     'tar': [
         'tar xf t.tar > a.log',
         'tar xf t.tar -C src main.c -C ../docs notes.txt',
+        'tar cf new.tar closed -C src main.c && cp a.log new.txt',  # which of the names it can't read isn't followed
+        'tar cf new.tar new.txt --index-file=new.txt',  # that is there by the time it is packed
+        'tar Af t.tar more.tar --index-file=more.tar',
+        'tar cf src/new.tar -H posix --remove-files src notes.txt b.log draft.txt',  # src stays, and then tar forgets some of the others
+        "tar xf dot.tar --one-top-level=top -C empty --exclude='*.log' -U && cp a.log new.txt",  # an error with some tars
+        "tar xf dot.tar --one-top-level=top -C empty --exclude='*.log' --keep-newer-files && cp a.log new.txt",
+        'tar cf lost --backup a.log',
+        'tar rf t.tar --remove-files docs/notes.txt docs && cp a.log new.txt',  # in a big archive, tar calls a file that it has deleted already an error
+        'tar cf new.tar --remove-files ~+/src src/* || cp a.log new.txt',  # the same folder by another name
+        'tar cf link.txt --backup link.txt a.log',
+        'tar cf link.txt --backup --remove-files ./link.txt a.log',
+        'tar xf t.tar --one-top-level=top --strip-components=1 --recursive-unlink --exclude=notes.txt --exclude=a.log',  # Ubuntu's and Fedora's tar can't empty top then
+        'tar xOf t.tar --one-top-level=top',  # Ubuntu's and Fedora's tar still make the folder
+        'tar -i --delete -f t.tar src',  # tar 1.35 then stops with an error
+        'tar xf more.tar -U -C empty --index-file=empty/a.log',  # unpacking deletes the list again
         'tar xf a:b',
         'tar cf new:1.tar src',
         'cat t.tar | tar x',
