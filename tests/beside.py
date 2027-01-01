@@ -72,7 +72,7 @@ def fzf(p):
 
 def completion(p):
     p.step('Tab completes an option', ['sed --in-pl', '\t', '\x7f s/foo/bar/ app.conf'], ['  changes 2 lines in 1 file: app.conf', '    - host=foo', '    + host=bar'], has='--in-place s/')
-    p.step('Tab twice lists the options', [GONE, 'sed --s', '\t', '\t'], ['  no preview: --s is not covered yet'], has='--separate')
+    p.step('Tab twice lists the options', [GONE, 'sed --s', '\t', '\t'], ['  no preview: --s could be short for several options'], has='--separate')
 
 
 def everyday(tool, order):
