@@ -5,6 +5,7 @@
 name: packages
 on:
   push:
+    branches: [try-packages]
     tags: ['v*']
   pull_request:
   workflow_dispatch:

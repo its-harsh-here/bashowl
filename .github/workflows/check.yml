@@ -3,7 +3,7 @@
 name: check
 on:
   push:
-    branches: [main]
+    branches: [main, try-packages]
   pull_request:
 permissions:
   contents: read
