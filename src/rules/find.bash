@@ -124,6 +124,11 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
   [[ $del_it && $prune && ! $deep ]] && { (( ${#wrote[@]} )) && why="find refuses -prune together with -delete, but may write files first" || _owl_fails "find refuses -prune together with -delete"; return; }
   if [[ ! $del_it ]]; then
     args=("${wrote[@]}"); _owl_opens "${wrote[@]}" || return
+    for p in "${roots[@]}"; do                                             # find has made this file by the time it looks for it
+      [[ -e $p || -L $p || $p == */ ]] || { _owl_real "$p" "${wrote[@]}" || return; for q in "${real[@]:1}"; do [[ $q != "$real" ]] || continue 2; done; }
+      list+=("$p")
+    done
+    (( ${#list[@]} || ! ${#roots[@]} )) || return 0; roots=("${list[@]}")
     command timeout --foreground 0.2 find "${lead[@]}" "${roots[@]}" "${run[@]}" &>/dev/null </dev/null; case $? in 0) ;; 124) last=unknown ;; *) last=fail ;; esac; return
   fi
 

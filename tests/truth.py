@@ -1463,6 +1463,10 @@ KNOWN_REMOVALS = {
         'find ./ -maxdepth 1 -empty -delete || cp a.log new.txt',
         'cd empty/inside && find ./ -empty -delete || cp ../../a.log new.txt',
         'find nofile -fprint a.log',
+        'find a.log new.txt -fls new.txt || cp a.log after',  # find makes new.txt before it looks for it
+        'find ./new.txt -fprint new.txt && cp a.log after',
+        'find new.txt nofile -fprint new.txt || cp a.log after',
+        'find new.txt/ -fprint new.txt || cp a.log after',
         "find src -name '*.c' -fprintf docs/new.txt '%p' -delete",
         'find src -fprint new.txt -fprint0 nodir/x',
         'find src -fls docs',
