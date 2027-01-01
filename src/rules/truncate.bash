@@ -26,7 +26,6 @@
 #   $ truncate -s 10 tool
 #   tool will no longer run with the rights of its owner or group
 #   changes permissions on 1 file (10 B): tool
-#   $ sudo truncate -s 10 tool
 #   $ truncate -s 0 link
 #   empties 1 file (10 B): a.log
 #   $ truncate -s 0 lost
@@ -90,10 +89,11 @@ _owl_truncate() {
     elif [[ ! -w $f && ! $sudo ]]; then why="you may not change $f"; return
     else
       read -r ino old m g <<< "${facts[j++]}"; m=$(( 8#$m ))
-      if (( m & 06000 && EUID )) && [[ ! $root ]]; then                    # Linux takes these bits away, even when the length stays the same
-        _owl_load chmod || return
-        if (( m & 04000 || (m & 02010) == 02010 )); then drop[$ino]=1
-        elif ! _owl_member "$g"; then why="$f belongs to a group you are not in"; return; fi
+      if (( m & 06000 )); then                                            # Linux takes these bits away, even when the length stays the same
+        _owl_load chmod || return; w=3; [[ ! $root ]] && (( EUID )) || { _owl_can 4; w=$?; }
+        if (( ! w )); then :                                               # but not when root writes, outside some containers
+        elif (( m & 04000 || (m & 02010) == 02010 )); then drop[$ino]=1
+        elif (( w == 2 )) || { (( w == 3 )) && ! _owl_member "$g"; }; then why="$f belongs to a group you are not in"; return; fi
       fi
     fi
     if [[ ! ${first[$ino]} ]]; then order+=("$ino") name[$ino]=$f first[$ino]=$old; [[ $fresh ]] && first[$ino]=new; fi

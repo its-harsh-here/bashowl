@@ -1088,6 +1088,7 @@ KNOWN_SETUID = {  # a.log runs with the rights of its owner and group. Linux end
         "truncate -s '>1' --no-create .//a.log *.log",
         'truncate -s 5 a.log',
         "truncate -s '>1' b.log",
+        *(["sudo truncate -s '>1' a.log", 'sudo truncate -s 5 a.log'] if OURS else []),
     ],
 }
 KNOWN_CLOSED = {  # And these in a folder where nobody may look inside src: what is in it only seems not to exist

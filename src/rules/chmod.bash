@@ -189,6 +189,13 @@ _owl_stuck() { # something you could change, but not written to either: a read-o
   [[ ! -w $p && $t != l ]] && (( EUID == 0 || u == EUID && m & 0200 )) && why="$p cannot be changed: its disk is read-only, or the file is locked"
 }
 _owl_member() { [[ $groups ]] || groups=" $(command id -G) "; [[ $groups == *" $1 "* ]]; }   # are you in this group?
+_owl_can() { # the number of a right, from capabilities(7). Has root got it? 0 yes, 1 only for what belongs to its container, 2 no
+  local k v w
+  while read -r k v; do [[ $k == CapBnd: ]] && break; done 2>/dev/null </proc/self/status
+  [[ $k == CapBnd: ]] && (( ! (16#$v >> $1 & 1) )) && return 2
+  read -r k v w 2>/dev/null </proc/self/uid_map && [[ "$k $v $w" != '0 0 4294967295' ]] && return 1
+  return 0
+}
 _owl_dropped() { # dropped files, the first is drops, lose the setuid or setgid bit
   (( ! dropped )) || warn+=("$drops$( (( dropped > 1 )) && echo " and $(( dropped - 1 )) more") will no longer run with the rights of its owner or group")
 }

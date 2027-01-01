@@ -1120,6 +1120,13 @@ _owl_stuck() { # something you could change, but not written to either: a read-o
   [[ ! -w $p && $t != l ]] && (( EUID == 0 || u == EUID && m & 0200 )) && why="$p cannot be changed: its disk is read-only, or the file is locked"
 }
 _owl_member() { [[ $groups ]] || groups=" $(command id -G) "; [[ $groups == *" $1 "* ]]; }   # are you in this group?
+_owl_can() { # the number of a right, from capabilities(7). Has root got it? 0 yes, 1 only for what belongs to its container, 2 no
+  local k v w
+  while read -r k v; do [[ $k == CapBnd: ]] && break; done 2>/dev/null </proc/self/status
+  [[ $k == CapBnd: ]] && (( ! (16#$v >> $1 & 1) )) && return 2
+  read -r k v w 2>/dev/null </proc/self/uid_map && [[ "$k $v $w" != '0 0 4294967295' ]] && return 1
+  return 0
+}
 _owl_dropped() { # dropped files, the first is drops, lose the setuid or setgid bit
   (( ! dropped )) || warn+=("$drops$( (( dropped > 1 )) && echo " and $(( dropped - 1 )) more") will no longer run with the rights of its owner or group")
 }
@@ -1842,9 +1849,10 @@ _owl_mknod() {
   n=${#make[@]}; _owl_new "${args[0]}"; [[ $why || ${args[1]} == p* ]] && return
   (( ${#make[@]} > n )) || return 0
   if (( EUID )) && [[ ! $root ]]; then make=("${make[@]:0:n}"); _owl_fails "only root may make a device"; return; fi
-  while read -r k i; do [[ $k == CapBnd: ]] && break; done 2>/dev/null </proc/self/status
-  if [[ $k == CapBnd: ]] && (( ! (16#$i >> 27 & 1) )); then make=("${make[@]:0:n}"); _owl_fails "in this container, not even root may make a device"; return; fi
-  read -r k i opts 2>/dev/null </proc/self/uid_map && [[ "$k $i $opts" != '0 0 4294967295' ]] && { why="in a container like this one, root may not be allowed to make a device"; return; }
+  _owl_can 27; case $? in
+    1) why="in a container like this one, root may not be allowed to make a device"; return ;;
+    2) make=("${make[@]:0:n}"); _owl_fails "in this container, not even root may make a device"; return ;;
+  esac
   k=char; [[ ${args[1]} == b* ]] && k=block; i=$(( args[2] )):$(( args[3] ))
   if [[ -e /sys/dev/$k/$i ]]; then i=$(realpath -- "/sys/dev/$k/$i"); note+=("${args[0]} will be another way to reach the device ${i##*/}"); else note+=("there is no device $i at the moment"); fi
 }
@@ -2590,7 +2598,6 @@ cat > "$1/truncate.bash" <<'END_OF_THIS_PART' || return
 #   $ truncate -s 10 tool
 #   tool will no longer run with the rights of its owner or group
 #   changes permissions on 1 file (10 B): tool
-#   $ sudo truncate -s 10 tool
 #   $ truncate -s 0 link
 #   empties 1 file (10 B): a.log
 #   $ truncate -s 0 lost
@@ -2654,10 +2661,11 @@ _owl_truncate() {
     elif [[ ! -w $f && ! $sudo ]]; then why="you may not change $f"; return
     else
       read -r ino old m g <<< "${facts[j++]}"; m=$(( 8#$m ))
-      if (( m & 06000 && EUID )) && [[ ! $root ]]; then                    # Linux takes these bits away, even when the length stays the same
-        _owl_load chmod || return
-        if (( m & 04000 || (m & 02010) == 02010 )); then drop[$ino]=1
-        elif ! _owl_member "$g"; then why="$f belongs to a group you are not in"; return; fi
+      if (( m & 06000 )); then                                            # Linux takes these bits away, even when the length stays the same
+        _owl_load chmod || return; w=3; [[ ! $root ]] && (( EUID )) || { _owl_can 4; w=$?; }
+        if (( ! w )); then :                                               # but not when root writes, outside some containers
+        elif (( m & 04000 || (m & 02010) == 02010 )); then drop[$ino]=1
+        elif (( w == 2 )) || { (( w == 3 )) && ! _owl_member "$g"; }; then why="$f belongs to a group you are not in"; return; fi
       fi
     fi
     if [[ ! ${first[$ino]} ]]; then order+=("$ino") name[$ino]=$f first[$ino]=$old; [[ $fresh ]] && first[$ino]=new; fi

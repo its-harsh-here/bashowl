@@ -52,9 +52,10 @@ _owl_mknod() {
   n=${#make[@]}; _owl_new "${args[0]}"; [[ $why || ${args[1]} == p* ]] && return
   (( ${#make[@]} > n )) || return 0
   if (( EUID )) && [[ ! $root ]]; then make=("${make[@]:0:n}"); _owl_fails "only root may make a device"; return; fi
-  while read -r k i; do [[ $k == CapBnd: ]] && break; done 2>/dev/null </proc/self/status
-  if [[ $k == CapBnd: ]] && (( ! (16#$i >> 27 & 1) )); then make=("${make[@]:0:n}"); _owl_fails "in this container, not even root may make a device"; return; fi
-  read -r k i opts 2>/dev/null </proc/self/uid_map && [[ "$k $i $opts" != '0 0 4294967295' ]] && { why="in a container like this one, root may not be allowed to make a device"; return; }
+  _owl_can 27; case $? in
+    1) why="in a container like this one, root may not be allowed to make a device"; return ;;
+    2) make=("${make[@]:0:n}"); _owl_fails "in this container, not even root may make a device"; return ;;
+  esac
   k=char; [[ ${args[1]} == b* ]] && k=block; i=$(( args[2] )):$(( args[3] ))
   if [[ -e /sys/dev/$k/$i ]]; then i=$(realpath -- "/sys/dev/$k/$i"); note+=("${args[0]} will be another way to reach the device ${i##*/}"); else note+=("there is no device $i at the moment"); fi
 }
