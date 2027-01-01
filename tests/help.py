@@ -47,7 +47,7 @@ try:
 
     shown = bash('bashowl help')
     check('bashowl help ends well', shown.returncode == 0, shown.stdout)
-    manual = re.sub(r'\\f.|\\&', '', open(page).read()).replace(r'\-', '-').replace(r'\(aq', "'")
+    manual = re.sub(r'(?m)^\.\\".*\n|\\f.|\\&', '', open(page).read()).replace(r'\-', '-').replace(r'\(aq', "'")
     check('the manual page is filled in', '@' not in re.sub(r'(?m)^\.\\".*', '', manual))
     texts = {'bashowl help': shown.stdout, 'the manual page': manual}
 
@@ -57,6 +57,10 @@ try:
         texts['man bashowl'] = seen.stdout
         odd = run('sh', '-c', 'man --warnings -E UTF-8 -l -Tutf8 -Z "$1" 2>&1 >/dev/null', 'sh', page).stdout     # as lintian does
         check('the manual page has no formatting mistakes', not odd, odd)
+        for width in range(40, 121, 8):  # no name may be broken at the end of a line, wherever that is
+            narrow = run('man', '-M', tmp + '/share/man', 'bashowl', env={**os.environ, 'MANWIDTH': str(width), 'MANPAGER': 'cat', 'LC_ALL': 'C.UTF-8', 'MAN_KEEP_FORMATTING': ''}).stdout
+            broken = [n for n in sorted(previews) if not re.search(rf'(?<!\S){re.escape(n)}(,|\n)', narrow)]
+            check(f'man bashowl, {width} wide, breaks no name', not broken, str(broken))
     for where, text in texts.items():
         for w in sorted(words):
             check(f'{where} names bashowl {w}', re.search(rf'\bbashowl {w}\b', text) is not None)
@@ -64,7 +68,7 @@ try:
             check(f'{where} names {s}', re.search(rf'\b{s}\b', text) is not None)
         check(f'{where} names no setting that is gone', set(re.findall(r'\bBASHOWL_[A-Z_]+\b', text)) <= settings)
         begin = text.rfind('these commands:')
-        listed = re.findall(r'[\w.+-]+', text[begin + 15 :].split('Not every option')[0].replace('.RS 4', '').replace('.RE', '').replace('.PP', ''))
+        listed = re.findall(r'[\w.+-]+', text[begin + 15 :].split('Not every option')[0].replace('.RS 4', '').replace('.RE', '').replace('.PP', '').replace('.nh', '').replace('.hy', ''))
         check(f'{where} lists exactly the commands with a preview', sorted(listed) == sorted(previews), str(sorted(set(listed) ^ previews)))
     for w in re.findall(r'(?m)^  bashowl (\w+)', shown.stdout) + re.findall(r'(?m)^\.BI? "?bashowl (\w+)', manual):
         check(f'bashowl {w} exists', w in words)

@@ -796,7 +796,7 @@ KNOWN = {
         'mkdir -p ///tmp//. && cp a.log new.txt',
     ],
     'mkfifo': ['mkfifo new ./new src/new link/new', 'mkfifo lost || cp a.log new.txt', 'mkfifo new/ || cp a.log new.txt', 'mkfifo -m u+s new || cp a.log new.txt'],
-    'mknod': ['mknod new p', 'mknod new c 1 3 || cp a.log new.txt', 'mknod new p 1 || cp a.log new.txt', 'mknod a.log p || cp a.log new.txt', 'mknod new || cp a.log new.txt'],
+    'mknod': ['mknod new p', 'mknod new c 1 3 || cp a.log new.txt', *(['sudo mknod new c 1 3 && cp a.log new.txt', 'sudo mknod -m 600 new b 7 0 || cp a.log new.txt'] if OURS else []), 'mknod new p 1 || cp a.log new.txt', 'mknod a.log p || cp a.log new.txt', 'mknod new || cp a.log new.txt'],
     'mktemp': [
         'mktemp',
         'mktemp -d',

@@ -111,3 +111,5 @@ One line for each choice, newest last.
 - `tests/truth.py --only chmod,chown` makes up only these commands, so that one family can be tested with 1,000 runs in little time.
 - A rule that declines nothing says `declined: none`.
 - A write also takes the setuid bit away from a program, unless root writes. So `truncate` shows such a file and warns, even when its length stays the same.
+- `mknod` reads in /proc/self whether this container lets root make devices, because many don't. Without that right it will refuse, and where root is only root inside the container it gets "no preview".
+- No command name in the manual page is broken at the end of a line: somebody could copy `mk-fifo`.
