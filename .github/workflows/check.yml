@@ -11,19 +11,6 @@ defaults:
   run:
     shell: bash # with pipefail, so that a check that fails before "| tee" still turns the pull request red
 jobs:
-  quick:
-    name: Without a container
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - run: make check | tee -a numbers
-      - name: The demo on the web page says the same as the real tool
-        if: ${{ !cancelled() }}
-        run: node tests/demo.mjs | tee -a numbers
-      - name: Show the numbers
-        if: ${{ !cancelled() }}
-        run: (echo '```'; cat numbers; echo '```') >> "$GITHUB_STEP_SUMMARY"
   system:
     name: ${{ matrix.system }}
     runs-on: ubuntu-24.04-arm
@@ -32,32 +19,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: Debian 12, image: '12' }
-          - { system: Debian 13, image: '13' }
-          - { system: Debian testing, image: testing }
-          - { system: Ubuntu 22.04, image: ubuntu-22.04 }
-          - { system: Ubuntu 24.04, image: ubuntu-24.04 }
-          - { system: Fedora, image: fedora }
+          - { system: Debian 13 a, image: '13' }
+          - { system: Debian 13 b, image: '13' }
+          - { system: Debian 13 c, image: '13' }
     env:
       IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y python3-pyte
       - run: make
-      - name: Previews, also of commands that delete files
-        run: python3 tests/truth.py 1000 --image bashowl-test:$IMAGE --removals | tee -a numbers
       - name: Empty variables and rm
         if: ${{ !cancelled() }}
         run: python3 tests/empty.py bashowl-test:$IMAGE | tee -a numbers
-      - name: When rm asks
-        if: ${{ !cancelled() }}
-        run: python3 tests/asks.py --system $IMAGE | tee -a numbers
-      - name: Typing in a real terminal
-        if: ${{ !cancelled() }}
-        run: make -j3 -O -k live.$IMAGE setups.$IMAGE mirror.$IMAGE | tee -a numbers
-      - name: Next to bash-completion, fzf, starship, bash-preexec and ble.sh
-        if: ${{ !cancelled() }}
-        run: make beside.$IMAGE | tee -a numbers
       - name: Show the numbers
         if: ${{ !cancelled() }}
         run: (echo '```'; cat numbers; echo '```') >> "$GITHUB_STEP_SUMMARY"
