@@ -141,7 +141,7 @@ _owl_pack_order() { # words... : one of them is no option. But with -V or -h bef
 _owl_pack_all() { # words... : all of them go into reply, but not so many that looking at each takes too long
   _owl_all "$@" || return; (( ${#reply[@]} <= 1500 )) || { why="more than 1500 names are too many to check one by one"; return 1; }
 }
-_owl_installed() { type -P "$cmd" >/dev/null || { _owl_fails "$cmd is not installed here"; return 1; }; }
+_owl_installed() { looks=.; type -P "$cmd" >/dev/null || { _owl_fails "$cmd is not installed here"; return 1; }; }
 _owl_pack_start() { # looks up the names in args, in one go, and with recurse what is in the folders among them
   local p q i r=() f=() a=() b=()
   for p in "${args[@]}"; do [[ $p == - ]] && { (( ${#args[@]} > 1 )) && why="- among other names is not covered yet"; args=(); _owl_pack_input; return 1; }; done
@@ -211,13 +211,13 @@ _owl_pack_put() { # p becomes out. o is its full path, unless it stays in the sa
   order+=("$k") path[$k]=$p had[$k]=1 now[$k]=
 }
 _owl_pack_end() { # tool options... : what has changed in the end? The tool itself says first whether the files it unpacks are whole
-  local q n=${#del[@]}; sound=ok
+  local q n=${#del[@]} named=${#args[@]}; sound=ok args+=("${look[@]}")                       # gunzip a reads a.gz
   if (( ${#look[@]} )); then
     _owl_pack_whole "$@" -- "${look[@]/#-/./-}"
     case $?$1 in 0*) ;; 2gzip) why="gzip warns about $p, so this is not sure"; return ;; 137* | 124*) note+=("only right if ${look[1]+none of these files}${look[1]-"$p"} is ${look[1]-not }damaged: that takes too long to check") ;; *) sound=bad ;; esac
     if [[ $sound == bad ]]; then
       [[ $1 == bzip2 && $force ]] && { why="${look[1]-"$p"}${look[1]+one of these files} is not a file from bzip2, and -f may copy it as it is"; return; }
-      (( ${#args[@]} > 1 )) && { why="one of these files is damaged or something else, and $cmd may stop there"; return; }
+      (( named > 1 )) && { why="one of these files is damaged or something else, and $cmd may stop there"; return; }
       (( ${#had[@]} > ${#look[@]} )) || [[ $keep && ${#had[@]} != 0 ]] && { why="$p is damaged or something else, and $cmd may delete $out all the same"; return; }
       _owl_fails "$p is not a file $cmd can unpack"; return
     fi

@@ -499,7 +499,7 @@ def pack_cmd(k):
     if x < 0.05:
         return 'yes | ' + c
     if x < 0.1:
-        return c + R.choice([' > new', ' > a.log', ' > ' + packed(), ' < notes.txt'])
+        return c + R.choice([' > new', ' > a.log', ' > ' + packed(), ' > ' + R.choice(words or ['new']), ' < notes.txt'])
     if x < 0.14:
         return f'cat {R.choice(["notes.txt", "a.log", packed()])} | {k} {mix(opts, R.choice([[], [], ["-"]]))}' + R.choice(['', ' > new'])
     return c
@@ -519,7 +519,7 @@ def zip_cmd(k):
         words += ['-x ' + ' '.join(member() for _ in range(R.choice([1, 1, 2])))] * (R.random() < 0.2)
         words += [R.choice(to)] * (R.random() < 0.35)
         words += [R.choice(['-o', '-j', '-q'])] * (R.random() < 0.03)
-        return ' '.join([R.choice(['yes | '] + [''] * 15) + 'unzip', *opts, f, *words])
+        return ' '.join([R.choice(['yes | '] + [''] * 15) + 'unzip', *opts, f, *words] + [R.choice([''] * 12 + ['> new.out', '> ' + R.choice([f, 't.zip', 'twin2.zip', 'a.log'])])])
     f = R.choice(['new', 'new.zip', 'new.zip', 'new', 't.zip', 't.zip', 't', 'all.zip', 'more', 'src/new.zip', 'nodir/x', 'cut.zip', 'no.zip', 'a.log', 'src', 'way.zip', 'twin.zip', 'lost.zip', '-', './new.x', 'docs/../t.zip'])
     often = ['-r', '-r', '-r', '-r', '-m', '-m', '-q', '-v', '-j', '-y', '-9', '-0', '-D', '-u', '-f', '-g', '-T', '-rm', '-qr', '--recurse-paths', '--move']
     rare = ['-d', '-d', '-d', '-R', '-R', '-X', '-X-', '-FS', '-U', '-e', '-P x', '-A', '-J', '-o', '-z', '-c', '-@', '-l', '-ll', '-k', '-i "*.c"', '-i*.c', '-x "*.c" @', '--exclude "src/*" @', '-x "*.h" -q', '-t 2001-01-01', '-tt 2030-01-01', '-t zzz', '-Z store', '-Z zzz', '-n .c:.h', '-s 0', '-s 1m', '-sf', '-sc', '-sd']
@@ -531,7 +531,8 @@ def zip_cmd(k):
     else:
         words = names([1, 1, 2, 3]) if R.random() < 0.95 else []
     l = mix(opts, [f, *words])
-    return f'{R.choice(["cat a.log | "] + [""] * 20)}zip {l}{" > new.out" if f == "-" else ""}'
+    into = R.choice([''] * 12 + [' > new.out', ' > ' + R.choice([f, 't.zip', 'twin2.zip', 'b.log', 'hard.log', 'a.log', *words])])  # the > may empty what zip reads
+    return f'{R.choice(["cat a.log | "] + [""] * 20)}zip {l}{" > new.out" if f == "-" else into}'
 
 
 # The archives for these, from another tree with the same names, and then a few that are not what they seem
@@ -1857,14 +1858,14 @@ KNOWN_REMOVALS = {
 }
 KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
     'silence': ['echo $(uniq a.log new.txt) >> nodir/x', 'x=$(uniq a.log new.txt) > nodir/x', 'cat <(uniq a.log new.txt) < nofile'],  # the part inside runs first, and then bash can't open the file
-    'zstd': ['zstd -b1 -d new.zst', 'zstd -dr way.zst && cp a.log new.txt', 'zstd -D b.log a.log b.log', 'zstd -c < no.zst || cp a.log new.txt', 'cat no.zst | zstdmt -dq && cp a.log new.txt', 'zstd full notes.txt', 'zstd -f two', 'zstd -df link/.tzst', 'zstd --rm -c a.log', 'zstd --rm -o new a.log b.log', 'zstd -f -o lost a.log'],
-    'gunzip': ['gunzip -k link/..gz', 'gunzip box.gz', 'gunzip -r box2 && cp a.log new.txt', 'gunzip new.gz new', 'gunzip -q tail.gz', 'gunzip -r new.gz . && cp a.log new.txt', 'gunzip -rt a.log && cp a.log new.txt', 'gunzip -t nofile - && cp a.log new.txt'],
+    'zstd': ['zstd -df way.zst > new.zst || cp a.log new.txt', 'zstd -kD way.gz a.log > new.gz || cp b.log new.txt', 'zstd -b1 -d new.zst', 'zstd -dr way.zst && cp a.log new.txt', 'zstd -D b.log a.log b.log', 'zstd -c < no.zst || cp a.log new.txt', 'cat no.zst | zstdmt -dq && cp a.log new.txt', 'zstd full notes.txt', 'zstd -f two', 'zstd -df link/.tzst', 'zstd --rm -c a.log', 'zstd --rm -o new a.log b.log', 'zstd -f -o lost a.log'],
+    'gunzip': ['gunzip -fk way.gz > new.gz || cp a.log new.txt', 'gunzip -t second.gz > two.gz && cp a.log new.txt', 'gunzip -fk second > two.gz', 'gunzip -k new > ./new.gz', 'gunzip -k link/..gz', 'gunzip box.gz', 'gunzip -r box2 && cp a.log new.txt', 'gunzip new.gz new', 'gunzip -q tail.gz', 'gunzip -r new.gz . && cp a.log new.txt', 'gunzip -rt a.log && cp a.log new.txt', 'gunzip -t nofile - && cp a.log new.txt'],
     'bunzip2': ['bunzip2 new.bz2 no.bz2'],
-    'bzip2': ['bzip2 -V a.log', 'bzip2 -Vx && cp a.log new.txt', 'bzip2 -Vx a.log && cp a.log new.txt', 'bzip2 --license && cp a.log new.txt'],
-    'xz': ['xz -dk new.xz new.lzma', 'cat a.log | xz -q - && cp a.log new.txt', 'cat no.xz | xz -d > new.out && cp a.log new.txt'],
+    'bzip2': ['bzip2 -t way.bz2 > new.bz2 || cp a.log new.txt', 'bzip2 -V a.log', 'bzip2 -Vx && cp a.log new.txt', 'bzip2 -Vx a.log && cp a.log new.txt', 'bzip2 --license && cp a.log new.txt'],
+    'xz': ['xz -l way.xz > new.xz || cp a.log new.txt', 'xz -dk new.xz new.lzma', 'cat a.log | xz -q - && cp a.log new.txt', 'cat no.xz | xz -d > new.out && cp a.log new.txt'],
     'gzip': ['gzip -L -i a.log && cp a.log new.txt', 'gzip -r src/main.c src || cp a.log new.txt', 'gzip -d new.gz cut.gz', 'gzip --lzw a.log'],
-    'unzip': ['unzip -P x -P y t.zip', 'unzip -T t.zip nofile', 'unzip -M all.zip -d new', 'unzip -Z1 more.zip nofile && cp a.log new.txt', 'unzip -v no.zip && cp a.log new.txt', 'unzip -l t.zip nofile && cp a.log new.txt', 'unzip pass.zip', 'unzip t.zip a.log -d new b.log', 'unzip t.zip -x a.log -d new -x b.log', 'unzip -f t.zip -d new', 'unzip -L t.zip', 'unzip "*.zip"'],
-    'zip': ['zip -y new link/ src/../link', 'zip -ed t.zip nofile', 'zip -sf -m t.zip a.log', 'zip -Td t.zip "*"', 'zip -T new shut.txt', 'zip -P x -T new a.log', 'zip -f -k t.zip', 'zip -O new -tt 2001-01-01 t.zip', 'zip -s 0 new.x a.log', 'zip -T lost.zip && cp a.log new.txt', 'zip -f -j t.zip', 'zip new -dir/x app.log', 'zip t.zip nofile -T || cp a.log new.txt', 'zip -FS t.zip a.log', 'zip -um t.zip a.log', 'zip -jm new a.log', 'zip -rm - src > new.out', 'zip -TT true -T new a.log', 'zip new -@', 'zip -s 1m new a.log', 'zip lost.zip a.log', 'zip -F t.zip --out new'],
+    'unzip': ['unzip -o way > t.zip || cp a.log new.txt', 'unzip -l twin2.zip > twin.zip || cp a.log new.txt', 'unzip -P x -P y t.zip', 'unzip -T t.zip nofile', 'unzip -M all.zip -d new', 'unzip -Z1 more.zip nofile && cp a.log new.txt', 'unzip -v no.zip && cp a.log new.txt', 'unzip -l t.zip nofile && cp a.log new.txt', 'unzip pass.zip', 'unzip t.zip a.log -d new b.log', 'unzip t.zip -x a.log -d new -x b.log', 'unzip -f t.zip -d new', 'unzip -L t.zip', 'unzip "*.zip"'],
+    'zip': ['zip -u t.zip a.log > a.log && cp b.log new.txt', 'zip -ur t.zip src > b.log || cp a.log new.txt', 'zip twin2.zip a.log > twin.zip || cp a.log new.txt', 'zip way b.log > t.zip || cp a.log new.txt', 'zip -y new link/ src/../link', 'zip -ed t.zip nofile', 'zip -sf -m t.zip a.log', 'zip -Td t.zip "*"', 'zip -T new shut.txt', 'zip -P x -T new a.log', 'zip -f -k t.zip', 'zip -O new -tt 2001-01-01 t.zip', 'zip -s 0 new.x a.log', 'zip -T lost.zip && cp a.log new.txt', 'zip -f -j t.zip', 'zip new -dir/x app.log', 'zip t.zip nofile -T || cp a.log new.txt', 'zip -FS t.zip a.log', 'zip -um t.zip a.log', 'zip -jm new a.log', 'zip -rm - src > new.out', 'zip -TT true -T new a.log', 'zip new -@', 'zip -s 1m new a.log', 'zip lost.zip a.log', 'zip -F t.zip --out new'],
     'install': ['install -C -p a.log b.log', 'install -s a.log new', 'install -s nofile a.log -t docs', 'install -s --strip-program=x a.log new', 'install -d -m g=u src',
                 'install -d -m 600 .', 'install -d -m 600 src src/.', 'install -d -m 600 src link/inc', 'install -d -m 600 new src/../new/deep new/x', 'install -d -m u=r src/../nodir nodir/x',
                 'install -C a.log other/a.log docs', 'install -C notes.txt ./notes.txt build'],

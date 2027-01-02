@@ -64,6 +64,8 @@ Wrong previews that are fixed:
   it as gone or changed, but it stays.
 - The same with `rm`, `mv`, `unlink`, `shred -u`, `ln -f`, `install`, `tar`, and `cp` with `-b`, `-lf`, `-sf` or `--remove-destination`: all of
   them showed the attached file as deleted, moved or replaced. Plain `cp` was right, because it writes into the file.
+- `gunzip -f link.gz > a.gz`, where link.gz leads to a.gz or both are names of the same file, showed a new file. But the > empties the archive
+  first, so gunzip fails. It now gets "no preview", and so do the other compression tools, `zip` and `unzip`.
 - `rm -rf ~` and `rm -rf /etc`, typed by an ordinary user, said only "no preview". The warning that this is your home or a system folder now
   stands above it.
 - `tar xf a.tar --backup` got the name of the old file wrong when the archive had numbered backups in it. It now gets "no preview".

@@ -94,7 +94,7 @@ _owl_zstd() {
         done ;;
     esac
   done
-  [[ $dict ]] && pass+=(-D "$dict")
+  [[ $dict ]] && pass+=(-D "$dict") looks=$dict
   (( ${#pass[@]} )) && { _owl_zstd_knows || return; }
   [[ $bench && $job != b ]] && { why="-b with -d or -z measures speed in some versions of zstd, and writes files in others"; return; }
   [[ $job == b ]] && { last=maybe; return; }

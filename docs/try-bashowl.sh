@@ -1035,7 +1035,7 @@ _owl_mark() { local i; for (( i = ${#ways[@]}; i < ${#chg[@]}; i++ )); do ways[i
 _owl_count() { count=$(( ${#del[@]} + ${#over[@]} + ${#make[@]} + ${#chg[@]} + ${#moved[@]} + ${#back[@]} + ${#warn[@]} + ${#blind[@]} )); }
 
 _owl_command() { # separator words... : one command from the line
-  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
+  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= looks= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
   (( $# )) || return
   _owl_count; before=$count; n=(${#del[@]} ${#over[@]} ${#make[@]} ${#chg[@]} ${#moved[@]} ${#warn[@]} ${#note[@]} ${#back[@]} ${#blind[@]})
   [[ $prev == @('|'|'|&') ]] && stdin=/dev/null                           # where its input comes from, if not from the terminal
@@ -1119,6 +1119,8 @@ _owl_command() { # separator words... : one command from the line
 _owl_inside() { # is there a command inside a word, as in $(...)?
   reply=(); bashowl runs "${tokens[@]}" && _owl_blind "${reply[0]:0:40} runs too, and bashowl doesn't look inside yet"
 }
+# looks=. from a rule says that the command reads what is in its files, so a > that empties one of them under another name changes what it does.
+# In place of the dot can be one more file that it reads.
 _owl_redirect() { # operator word
   local op=$1 w=$2 d p k keys=()
   [[ $w ]] || return; _owl_expand "$w" || return
@@ -1139,6 +1141,9 @@ _owl_redirect() { # operator word
     _owl_dead "you may not write to $w${root:+, and sudo does not cover the $op part}"; return
   fi
   _owl_knows "$cmd" || args=()
+  [[ $looks && -e $w ]] && for p in "$looks" "${args[@]}"; do              # a link, or a second name of the same file
+    [[ $p -ef $w ]] && { why="$w is also among the files $cmd works on"; return; }
+  done
   _owl_once "$w" "${opened[@]}" "${args[@]}" || return; k=${keys[0]}
   for (( d = 1; d < ${#keys[@]}; d++ )); do
     p=${keys[d]}
@@ -3342,7 +3347,7 @@ _owl_pack_order() { # words... : one of them is no option. But with -V or -h bef
 _owl_pack_all() { # words... : all of them go into reply, but not so many that looking at each takes too long
   _owl_all "$@" || return; (( ${#reply[@]} <= 1500 )) || { why="more than 1500 names are too many to check one by one"; return 1; }
 }
-_owl_installed() { type -P "$cmd" >/dev/null || { _owl_fails "$cmd is not installed here"; return 1; }; }
+_owl_installed() { looks=.; type -P "$cmd" >/dev/null || { _owl_fails "$cmd is not installed here"; return 1; }; }
 _owl_pack_start() { # looks up the names in args, in one go, and with recurse what is in the folders among them
   local p q i r=() f=() a=() b=()
   for p in "${args[@]}"; do [[ $p == - ]] && { (( ${#args[@]} > 1 )) && why="- among other names is not covered yet"; args=(); _owl_pack_input; return 1; }; done
@@ -3412,13 +3417,13 @@ _owl_pack_put() { # p becomes out. o is its full path, unless it stays in the sa
   order+=("$k") path[$k]=$p had[$k]=1 now[$k]=
 }
 _owl_pack_end() { # tool options... : what has changed in the end? The tool itself says first whether the files it unpacks are whole
-  local q n=${#del[@]}; sound=ok
+  local q n=${#del[@]} named=${#args[@]}; sound=ok args+=("${look[@]}")                       # gunzip a reads a.gz
   if (( ${#look[@]} )); then
     _owl_pack_whole "$@" -- "${look[@]/#-/./-}"
     case $?$1 in 0*) ;; 2gzip) why="gzip warns about $p, so this is not sure"; return ;; 137* | 124*) note+=("only right if ${look[1]+none of these files}${look[1]-"$p"} is ${look[1]-not }damaged: that takes too long to check") ;; *) sound=bad ;; esac
     if [[ $sound == bad ]]; then
       [[ $1 == bzip2 && $force ]] && { why="${look[1]-"$p"}${look[1]+one of these files} is not a file from bzip2, and -f may copy it as it is"; return; }
-      (( ${#args[@]} > 1 )) && { why="one of these files is damaged or something else, and $cmd may stop there"; return; }
+      (( named > 1 )) && { why="one of these files is damaged or something else, and $cmd may stop there"; return; }
       (( ${#had[@]} > ${#look[@]} )) || [[ $keep && ${#had[@]} != 0 ]] && { why="$p is damaged or something else, and $cmd may delete $out all the same"; return; }
       _owl_fails "$p is not a file $cmd can unpack"; return
     fi
@@ -7012,6 +7017,13 @@ _owl_zip() {
     for w in "${nm[@]}"; do [[ $w == *[][*?\\]* ]] && { why="$f has unusual names in it"; return; }; [[ -e $w && ! -d $w ]] && names+=("$w"); done; nm=() total=0
     (( ${#names[@]} )) || { _owl_fails "zip has nothing to do here"; return; }
   fi
+  args=("$f" "$to" "${names[@]}")
+  if [[ $deep && $action$dated == -[uf-]* ]]; then                          # a > gives a file the time of now, and zip may meet it in a folder
+    for (( i = 0; i < ${#redir[@]}; i += 2 )); do
+      w=${redir[i+1]}; [[ ${redir[i]} == '>'* && $w != /dev/* ]] || continue
+      _owl_expand "$w" || return; [[ -f ${reply[0]} ]] && { why="zip looks at the time of each file, and the > changes that of ${reply[0]}"; return; }
+    done
+  fi
   (( ${#names[@]} )) || [[ $out ]] || {
     if [[ $test_ ]]; then last=maybe; args=("$f"); else _owl_fails "zip has nothing to do here"; fi; return
   }
@@ -7245,7 +7257,7 @@ _owl_zstd() {
         done ;;
     esac
   done
-  [[ $dict ]] && pass+=(-D "$dict")
+  [[ $dict ]] && pass+=(-D "$dict") looks=$dict
   (( ${#pass[@]} )) && { _owl_zstd_knows || return; }
   [[ $bench && $job != b ]] && { why="-b with -d or -z measures speed in some versions of zstd, and writes files in others"; return; }
   [[ $job == b ]] && { last=maybe; return; }
