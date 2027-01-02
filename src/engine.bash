@@ -473,7 +473,7 @@ _owl_mark() { local i; for (( i = ${#ways[@]}; i < ${#chg[@]}; i++ )); do ways[i
 _owl_count() { count=$(( ${#del[@]} + ${#over[@]} + ${#make[@]} + ${#chg[@]} + ${#moved[@]} + ${#back[@]} + ${#warn[@]} + ${#blind[@]} )); }
 
 _owl_command() { # separator words... : one command from the line
-  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
+  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= looks= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
   (( $# )) || return
   _owl_count; before=$count; n=(${#del[@]} ${#over[@]} ${#make[@]} ${#chg[@]} ${#moved[@]} ${#warn[@]} ${#note[@]} ${#back[@]} ${#blind[@]})
   [[ $prev == @('|'|'|&') ]] && stdin=/dev/null                           # where its input comes from, if not from the terminal
@@ -557,6 +557,8 @@ _owl_command() { # separator words... : one command from the line
 _owl_inside() { # is there a command inside a word, as in $(...)?
   reply=(); bashowl runs "${tokens[@]}" && _owl_blind "${reply[0]:0:40} runs too, and bashowl doesn't look inside yet"
 }
+# looks=. from a rule says that the command reads what is in its files, so a > that empties one of them under another name changes what it does.
+# In place of the dot can be one more file that it reads.
 _owl_redirect() { # operator word
   local op=$1 w=$2 d p k keys=()
   [[ $w ]] || return; _owl_expand "$w" || return
@@ -577,6 +579,9 @@ _owl_redirect() { # operator word
     _owl_dead "you may not write to $w${root:+, and sudo does not cover the $op part}"; return
   fi
   _owl_knows "$cmd" || args=()
+  [[ $looks && -e $w ]] && for p in "$looks" "${args[@]}"; do              # a link, or a second name of the same file
+    [[ $p -ef $w ]] && { why="$w is also among the files $cmd works on"; return; }
+  done
   _owl_once "$w" "${opened[@]}" "${args[@]}" || return; k=${keys[0]}
   for (( d = 1; d < ${#keys[@]}; d++ )); do
     p=${keys[d]}

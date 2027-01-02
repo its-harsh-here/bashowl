@@ -173,4 +173,5 @@ One line for each choice, newest last.
 - `bzip2 -V a.log` compresses a.log in Fedora and only prints the version in Debian and Ubuntu, so it gets no preview with a name behind it.
 - `zstd --rm` with `-c`, or with `-o` and several files, gets no preview: zstd 1.4.8 in Ubuntu 22.04 deletes the files there and later versions don't.
 - `gzip -r` and `unzip` stop at 500 and 1,000 files and say "at least", because more would take longer than 300 ms.
+- `gunzip a.gz > b.gz` gets no preview when both are the same file under two names: the > empties it first. The engine compares the files themselves, not only their names, for the commands whose rule says that they read what is in their files.
 - The random tests run these tools on a terminal of their own, because most of them ask, and refuse to write to the screen, only there.

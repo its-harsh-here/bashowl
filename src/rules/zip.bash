@@ -120,6 +120,13 @@ _owl_zip() {
     for w in "${nm[@]}"; do [[ $w == *[][*?\\]* ]] && { why="$f has unusual names in it"; return; }; [[ -e $w && ! -d $w ]] && names+=("$w"); done; nm=() total=0
     (( ${#names[@]} )) || { _owl_fails "zip has nothing to do here"; return; }
   fi
+  args=("$f" "$to" "${names[@]}")
+  if [[ $deep && $action$dated == -[uf-]* ]]; then                          # a > gives a file the time of now, and zip may meet it in a folder
+    for (( i = 0; i < ${#redir[@]}; i += 2 )); do
+      w=${redir[i+1]}; [[ ${redir[i]} == '>'* && $w != /dev/* ]] || continue
+      _owl_expand "$w" || return; [[ -f ${reply[0]} ]] && { why="zip looks at the time of each file, and the > changes that of ${reply[0]}"; return; }
+    done
+  fi
   (( ${#names[@]} )) || [[ $out ]] || {
     if [[ $test_ ]]; then last=maybe; args=("$f"); else _owl_fails "zip has nothing to do here"; fi; return
   }
