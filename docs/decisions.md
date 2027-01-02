@@ -202,3 +202,5 @@ One line for each choice, newest last.
 - `tar x --no-overwrite-dir` gets no preview for a folder with a setgid or sticky bit, or one that is open to more people than your umask allows: Debian's tar takes that off, Ubuntu's and Fedora's don't.
 - When `tar` packs with gzip or the like and stops halfway, as with `-C nofolder`, it may have made the archive by then or not. So there is no preview.
 - `tar -U` with a `./` in the archive gets no preview where the folder you are in would get other permissions: Debian's tar sets them, Ubuntu's and Fedora's don't.
+- Behind sudo, a folder that seems not to be there may only be out of your sight. So no rule says "there is no folder X" before it has asked `_owl_hidden`, and the preview says that you may not look there.
+- When somebody else runs `rm` or `find -delete`, a folder they may open and you may not, or the other way round, decides whether it ends well. There, the preview says so instead of guessing.

@@ -230,13 +230,14 @@ _owl_zip_list() { # which files it would take, or take out, into nm. The real zi
     for e in "${names[@]}"; do [[ -e $e ]] && { total=1 nm=() last=maybe; return; }; done; why="there are too many files to look through"; return 1
   elif [[ $code != 0 ]]; then
     if [[ $err == *"Nothing to do"* ]]; then total=0; return; fi
+    [[ $err == *"no read permission"* ]] && (( me != EUID )) && { why="you may not read a file that zip reads here"; return 1; }
     _owl_fails "zip stops with an error: ${err:-it ended with $code}"; return 1
   fi
 }
 _owl_zip_read() { # may it read all of them?
-  local p r shut=; (( ${#names[@]} > 1 )) && for p in "${names[@]}"; do [[ $p == */ && -L ${p%/} ]] && { why="$p is a link to a folder, and zip may take it for two things with one name"; return 1; }; done
+  local p i r shut=; (( ${#names[@]} > 1 )) && for p in "${names[@]}"; do [[ $p == */ && -L ${p%/} ]] && { why="$p is a link to a folder, and zip may take it for two things with one name"; return 1; }; done
   [[ $del_ || ! $deep && ${#names[@]} -eq 0 ]] && return
-  for p in "${nm[@]:0:BASHOWL_LIMIT}"; do [[ -e $p || -L $p ]] || p=/$p; [[ -e $p && ! -L $p ]] || continue; _owl_read "$p"; r=$?; (( r )) && { shut=$p; break; }; done
+  for p in "${nm[@]:0:BASHOWL_LIMIT}"; do [[ -e $p || -L $p ]] || p=/$p; [[ -e $p && ! -L $p ]] || continue; _owl_read "$p" && continue; i=$?; shut=$p r=$i; (( i == 2 )) || break; done    # 2: they may and you may not
   [[ $shut ]] || return 0
   [[ $gone ]] && { why="you may not read $shut, and zip then leaves some files where they are"; return 1; }
   [[ $test_ ]] && { why="you may not read $shut, and with -T zip may then change nothing"; return 1; }

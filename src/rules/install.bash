@@ -48,7 +48,7 @@
 _owl_install() {
   _owl_load mv && _owl_getopt 'b/backup:: c/ C/compare /debug d/directory D/ g:/group: m:/mode: o:/owner: p/preserve-timestamps /preserve-context s/strip
     /strip-program: S:/suffix: t:/target-directory: T/no-target-directory v/verbose Z/context::' "$@" || return
-  local lead= compare= copy_contents= folders= cut= f v perm mode=755 group= owner= groups x other= verb=install
+  local lead= compare= copy_contents= folders= cut= f v uid= gid= perm mode=755 group= owner= groups x other= verb=install
   for f in "${flags[@]}"; do
     v=${f#*=}
     case $f in
@@ -63,10 +63,10 @@ _owl_install() {
   elif [[ $mode =~ ^[ugoa]*([-+=]([rwxXst]*|[ugo]))+(,[ugoa]*([-+=]([rwxXst]*|[ugo]))+)*$ ]]; then mode=
   else _owl_fails "$mode is not a mode, so install will refuse"; return; fi
   if [[ $owner && $owner != *[!0-9]* ]]; then x=$owner; elif [[ $owner ]]; then x=$(id -u -- "$owner" 2>/dev/null) || { _owl_fails "there is no user $owner"; return; }; fi
-  [[ $owner && $x != "$me" ]] && other=$owner
+  [[ $owner ]] && uid=$x; [[ $owner && $x != "$me" ]] && other=$owner
   perm=$mode                                                             # _owl_place has a mode of its own
   if [[ $group && $group != *[!0-9]* ]]; then x=$group; elif [[ $group ]]; then x=$(getent group "$group" 2>/dev/null) || { _owl_fails "there is no group $group"; return; }; x=${x#*:*:} x=${x%%:*}; fi
-  _owl_groups; [[ $group && $groups != *" $x "* ]] && other=$group
+  [[ $group ]] && gid=$x; _owl_groups; [[ $group && $groups != *" $x "* ]] && other=$group
   if [[ $folders ]]; then
     [[ $cut ]] && { _owl_fails "-d and -s do not go together"; return; }
     _owl_has '' target-directory && { _owl_fails "-d and -t do not go together"; return; }
@@ -104,9 +104,10 @@ _owl_install_folders() {
     fi
     if [[ -d $d ]]; then [[ ${built[$real]} ]] && continue                                     # it gets the permissions anyway
       [[ $mode ]] || { why="${d#./} exists, and what -m changes there is not covered yet"; return; }
-      have=$(( 8#$(stat -L -c %a -- "$d") )) want=$(( 8#$mode ))
-      if (( (have & 0777) != (want & 0777) || (want & 07000 & ~have) )); then
-        built[$real]=1 what="permissions on"; [[ -L $d ]] && d=${real#"$PWD"/}                                   # the folder changes, not the link
+      f=$(stat -L -c '%a %u %g' -- "$d"); x=${f#* }; [[ ${uid:-${x% *}} == "${x% *}" && ${gid:-${x#* }} == "${x#* }" ]] && x=
+      have=$(( 8#${f%% *} )) want=$(( 8#$mode ))
+      if (( (have & 0777) != (want & 0777) || (want & 07000 & ~have) )) || [[ $x ]]; then
+        built[$real]=1; [[ $x ]] && what="the owner or permissions of"; what=${what:-permissions on}; [[ -L $d ]] && d=${real#"$PWD"/}                                   # the folder changes, not the link
         chg+=("$d"); fi
     elif [[ -e $d ]]; then _owl_fails "$d is not a folder, so install will refuse"
     else _owl_folders "$d" || { [[ $why ]] && return; continue; }; fi

@@ -61,7 +61,7 @@
 _owl_unzstd() { local un_=1; _owl_zstd "$@"; }
 _owl_zstd() {
   _owl_load gzip && _owl_installed || return
-  local bench= w v un=$un_ job= force= keep=1 recurse= only= to= into= hush=0 quiet= plain= dict= all pass=() out T e i p k d file sound kept= end=.zst o where
+  local bench= w v un=$un_ job= force= keep=1 recurse= only= to= into= hush=0 quiet= plain= dict= reads= all pass=() out T e i p k d file sound kept= end=.zst o where
   local look=() order=() deep=() keys=(); local -A now=() had=() hard=() path=()
   _owl_pack_all "$@" || return; all=("${reply[@]}") args=(); i=0
   while (( i < ${#all[@]} )); do
@@ -105,6 +105,7 @@ _owl_zstd() {
   [[ $to && $into ]] && { why="-o with --output-dir-flat is not covered yet"; return; }
   if [[ $into ]]; then [[ -d $into ]] || { why="$into is not a folder yet, and not every zstd makes it"; return; }; [[ $into == / ]] || into=${into%/}; fi
   if [[ $to ]]; then
+    (( me != EUID )) && [[ ! -e $to ]] && _owl_hidden "$to" && return
     (( ${#args[@]} > 1 )) && [[ -d $to || $to == */* && ! -d ${to%/*}/ ]] && { why="zstd cannot write $to, and some versions ask something first"; return; }
     [[ -L $to && ! -e $to ]] && { why="$to is a broken link, and not every zstd does the same then"; return; }
     [[ -d $to ]] && { _owl_fails "$to is a folder, so $cmd cannot write to it"; return; }
@@ -153,7 +154,11 @@ _owl_zstd_next() { # v becomes the word after an option
   v=${all[i++]}; [[ $v != -* ]] || { _owl_fails "$cmd stops with an error: after $w comes $v, which starts with a dash"; return 1; }
 }
 _owl_zstd_ends() { # name : e becomes the ending zstd knows it by, if any
-  for e in .zst .tzst .gz .tgz .lzma .xz .txz .lz4 .tlz4; do [[ ${1##*/} == ?*"$e" ]] && return; done; e=
+  for e in .zst .tzst .gz .tgz .lzma .xz .txz .lz4 .tlz4; do
+    [[ ${1##*/} == ?*"$e" ]] || continue; [[ $e == *zst ]] && return
+    reads=${reads:-$(command zstd -H 2>/dev/null)}; case $e in .gz | .tgz) e=gzip$e ;; .lzma) e=lzma$e ;; *xz) e=xz$e ;; *) e=lz4$e ;; esac
+    [[ $reads == *"--format=${e%.*}"* ]] && { e=.${e#*.}; return; }; break                   # Fedora's reads only its own files
+  done; e=
   [[ ${1##*/} == .@(t|)@(zst|gz|lzma|xz|lz4) ]] && why="a name such as $1 is not covered yet"
   [[ $1 == *.zstd ]] && why="not every zstd knows the ending .zstd"; return 1
 }
@@ -184,6 +189,7 @@ _owl_zstd_one() { # -o with several files: all go into one
 _owl_zstd_knows() { # lets the real one read these options, with nothing to do. Most take a value, and not every version knows all of them
   local w; timeout -s KILL .3 "$cmd" -z "${pass[@]}" -qc &>/dev/null </dev/null && return
   for w in "${pass[@]}"; do [[ $w == -D ]] && break; timeout -s KILL .3 "$cmd" -z "$w" -qc &>/dev/null </dev/null || { _owl_fails "$cmd stops with an error: $w is not possible here"; return 1; }; done
+  [[ $dict && ! -r $dict ]] && (( me != EUID )) && { why="you may not read $dict"; return 1; }
   [[ $dict ]] && { _owl_fails "$cmd cannot use $dict"; return 1; }
   _owl_fails "$cmd stops with an error: these options do not go together"; return 1
 }

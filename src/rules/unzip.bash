@@ -112,6 +112,7 @@ _owl_unzip() {
   if [[ $given_ ]]; then
     c=${dir%"${dir##*[!/]}"}; c=${c:-/}
     if [[ -d $c ]]; then [[ -x $c ]] && _owl_may x "$c" || { why="you may not look inside $c"; return; }
+    elif [[ ! -e $c ]] && (( me != EUID )) && _owl_hidden "$c"; then return
     elif [[ $fresh ]]; then why="$c is not there, and with -f unzip then works in this folder"; return
     elif [[ -e $c || -L $c ]]; then _owl_fails "$c is not a folder, so unzip will stop"; return
     elif [[ $c == */* && ! -d ${c%/*}/ ]]; then _owl_fails "there is no folder ${c%/*}, so unzip will stop"; return

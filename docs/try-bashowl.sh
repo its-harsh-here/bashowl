@@ -1293,14 +1293,14 @@ _owl_redirect() { # operator word
   (( ${#reply[@]} == 1 )) || { why="$w is not a single file name"; return; }
   w=${reply[0]}; lost=$base_lost; [[ $lost ]] && _owl_lost "$w" && return
   if [[ $op == '<' ]]; then
-    if [[ ! -e $w ]]; then                                                 # unless an earlier > has just made it
+    if [[ ! -e $w ]]; then (( me != EUID )) && _owl_hidden "$w" && return  # unless an earlier > has just made it
       _owl_once "$w" "${opened[@]}" || return; for p in "${keys[@]:1}"; do [[ $p == "${keys[0]}" ]] && return; done; _owl_dead "$w does not exist"
     elif ! _owl_may r "$w"; then _owl_dead "${base_login:-you} may not read $w${wrapped:+, and $wrapped does not cover the < part}"; fi
     return
   fi
   if [[ -d $w ]]; then _owl_dead "$w is a folder"; return; fi
   [[ -c $w || -b $w || -p $w || $w == /dev/* ]] && return
-  if [[ $w == */* && ! -d ${w%/*}/ ]]; then _owl_dead "there is no folder ${w%/*}"; return; fi
+  if [[ $w == */* && ! -d ${w%/*}/ ]]; then (( me != EUID )) && _owl_hidden "$w" && return; _owl_dead "there is no folder ${w%/*}"; return; fi
   if [[ -L $w ]]; then [[ -e $w ]] || { why="$w is a broken link"; return; }; w=$(realpath -- "$w"); w=${w#"$PWD"/}; fi
   d=.; [[ $w == */* ]] && d=${w%/*} && d=${d:-/}
   [[ -e $w ]] || (( base_me == EUID )) || { _owl_hidden "$w" && return; }
@@ -3263,6 +3263,7 @@ _owl_dd() {
   elif [[ -e $to && $from -ef $to ]]; then why="dd would read and write the same file"
   elif [[ -e $to ]]; then over+=("$to")
   elif [[ $to != */* || -d ${to%/*}/ ]]; then make+=("$to")
+  elif (( me != EUID )) && _owl_hidden "$to"; then return
   else _owl_fails "there is no folder ${to%/*}, so dd will stop"; fi
   [[ -d $from && ! $none ]] && _owl_fails "$from is a folder, so dd has nothing to copy"
 }
@@ -3494,6 +3495,7 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
   [[ $quit && $stay${busy[0]} ]] && { why="-quit after a folder that find cannot delete is not covered yet"; return; }
   [[ $stay == 1 ]] && _owl_fails "folders that still hold other files stay"
   case ${#busy[@]} in 0) ;; 1) _owl_fails "${busy[0]} is where a disk or folder is attached, so it stays" ;; *) _owl_fails "disks or folders are attached at ${busy[0]} and ${busy[1]}, so these stay" ;; esac
+  (( me == EUID || me == 0 )) || late=1                                      # they may not open the same folders as you
   del+=("${list[@]}"); [[ $late && $last != fail ]] && last=maybe
 }
 END_OF_THIS_PART
@@ -3975,7 +3977,7 @@ cat > "$1/install.bash" <<'END_OF_THIS_PART' || return
 _owl_install() {
   _owl_load mv && _owl_getopt 'b/backup:: c/ C/compare /debug d/directory D/ g:/group: m:/mode: o:/owner: p/preserve-timestamps /preserve-context s/strip
     /strip-program: S:/suffix: t:/target-directory: T/no-target-directory v/verbose Z/context::' "$@" || return
-  local lead= compare= copy_contents= folders= cut= f v perm mode=755 group= owner= groups x other= verb=install
+  local lead= compare= copy_contents= folders= cut= f v uid= gid= perm mode=755 group= owner= groups x other= verb=install
   for f in "${flags[@]}"; do
     v=${f#*=}
     case $f in
@@ -3990,10 +3992,10 @@ _owl_install() {
   elif [[ $mode =~ ^[ugoa]*([-+=]([rwxXst]*|[ugo]))+(,[ugoa]*([-+=]([rwxXst]*|[ugo]))+)*$ ]]; then mode=
   else _owl_fails "$mode is not a mode, so install will refuse"; return; fi
   if [[ $owner && $owner != *[!0-9]* ]]; then x=$owner; elif [[ $owner ]]; then x=$(id -u -- "$owner" 2>/dev/null) || { _owl_fails "there is no user $owner"; return; }; fi
-  [[ $owner && $x != "$me" ]] && other=$owner
+  [[ $owner ]] && uid=$x; [[ $owner && $x != "$me" ]] && other=$owner
   perm=$mode                                                             # _owl_place has a mode of its own
   if [[ $group && $group != *[!0-9]* ]]; then x=$group; elif [[ $group ]]; then x=$(getent group "$group" 2>/dev/null) || { _owl_fails "there is no group $group"; return; }; x=${x#*:*:} x=${x%%:*}; fi
-  _owl_groups; [[ $group && $groups != *" $x "* ]] && other=$group
+  [[ $group ]] && gid=$x; _owl_groups; [[ $group && $groups != *" $x "* ]] && other=$group
   if [[ $folders ]]; then
     [[ $cut ]] && { _owl_fails "-d and -s do not go together"; return; }
     _owl_has '' target-directory && { _owl_fails "-d and -t do not go together"; return; }
@@ -4031,9 +4033,10 @@ _owl_install_folders() {
     fi
     if [[ -d $d ]]; then [[ ${built[$real]} ]] && continue                                     # it gets the permissions anyway
       [[ $mode ]] || { why="${d#./} exists, and what -m changes there is not covered yet"; return; }
-      have=$(( 8#$(stat -L -c %a -- "$d") )) want=$(( 8#$mode ))
-      if (( (have & 0777) != (want & 0777) || (want & 07000 & ~have) )); then
-        built[$real]=1 what="permissions on"; [[ -L $d ]] && d=${real#"$PWD"/}                                   # the folder changes, not the link
+      f=$(stat -L -c '%a %u %g' -- "$d"); x=${f#* }; [[ ${uid:-${x% *}} == "${x% *}" && ${gid:-${x#* }} == "${x#* }" ]] && x=
+      have=$(( 8#${f%% *} )) want=$(( 8#$mode ))
+      if (( (have & 0777) != (want & 0777) || (want & 07000 & ~have) )) || [[ $x ]]; then
+        built[$real]=1; [[ $x ]] && what="the owner or permissions of"; what=${what:-permissions on}; [[ -L $d ]] && d=${real#"$PWD"/}                                   # the folder changes, not the link
         chg+=("$d"); fi
     elif [[ -e $d ]]; then _owl_fails "$d is not a folder, so install will refuse"
     else _owl_folders "$d" || { [[ $why ]] && return; continue; }; fi
@@ -5424,6 +5427,7 @@ _owl_rm_allowed() { # will rm ask about read-only files?
   for p in "${del[@]:n[0]}"; do
     [[ ${kind[$p]} == l ]] && continue
     [[ ${kind[$p]} == d ]] && ! { _owl_may r "$p" && { [[ -r $p ]] || _owl_may x "$p"; }; } && ! _owl_kernels "$p" && { why="you may not look inside ${p#./}"; return; }
+    [[ ${kind[$p]} == d && ! -r $p ]] && ! _owl_may wx "$p" && { why="you may not change what is in ${p#./}"; return; }     # they see what is in it, and bashowl doesn't
     _owl_may w "$p" || ro+=("${p#./}")
   done
   [[ $asks ]] && (( ${#ro[@]} || more )) || return 0
@@ -5715,6 +5719,7 @@ _owl_sed() {
     if [[ $suffix ]]; then
       b=${backs[at]} t=.; [[ $b == */* ]] && t=${b%/*} && t=${t:-/}
       if [[ ! -d $t || -d $b ]]; then
+        (( me != EUID )) && _owl_hidden "$t" && return
         if [[ -d $b ]]; then err="$b is a folder"; else err="there is no folder $t for the old version"; fi; _owl_fails "$err, so sed stops there"; break
       fi
       _owl_mounted "$b" && { _owl_fails "$b is attached from somewhere else, so sed cannot replace it and stops there"; break; }
@@ -6468,6 +6473,7 @@ _owl_tar_lines() { # options... : a list from tar into nm, ty, lk, mt, md and ow
               for l in "${names[@]}"; do l=${l//[\"\']/}; [[ ${l%"${l##*[!/]}"} == "${err%"${err##*[!/]}"}" ]] && hidden=1; done
               l=.; [[ $err == */* ]] && l=${err%/*}/; [[ -r $l ]] || hidden=1
             fi ;;
+          *": Permission denied"*) (( me != EUID )) && { _owl_tar_says "${m%: Permission denied*}"; why="you may not read $err"; }; _owl_tar_says "$m"; bad=1 says+=("tar reports: $err") ;;
           *) _owl_tar_says "$m"; bad=1 says+=("tar reports: $err") ;;
         esac ;;
     esac
@@ -6492,7 +6498,7 @@ _owl_tar_read() { # -t only reads. Whether it ends with an error matters only wh
   args=("$f") last=unknown; [[ $sep == @('&&'|'||') ]] || return
   if [[ $f == - || -e $f && ! -f $f && ! -d $f ]]; then last=maybe; return; fi
   for q in "${pass[@]}"; do [[ $q == --directory=* ]] && last=maybe || u+=("$q"); done; [[ $last == maybe ]] && return
-  _owl_tar_lines -tv --quoting-style=c --file="$f" --force-local ${zip:+"$zip"} "${u[@]}"
+  _owl_tar_lines -tv --quoting-style=c --file="$f" --force-local ${zip:+"$zip"} "${u[@]}"; [[ $why ]] && return
   case $ended in ok) last=ok ;; part) ;; *) last=fail; note+=("${says[@]:0:2}") ;; esac
 }
 
@@ -6528,7 +6534,7 @@ _owl_tar_pack() {
   [[ -e $f ]] || for p in "${names[@]}"; do [[ $(realpath -ms -- "$p") == "$(realpath -ms -- "$f")" ]] && { why="$f is also among the files it packs"; return; }; done
   head=0; for p in '-S' '-H[!gouv]*' --posix '--pax-option*' --acls --selinux '--xattrs*'; do _owl_tar_has "$p" && head=2048; done    # these make longer headers
   if [[ $named || $pass ]]; then                                            # without names it still looks at its options
-    [[ $named ]] || pass+=(--files-from=/dev/null); _owl_tar_lines -cvv --full-time --quoting-style=c --file=/dev/null --force-local ${incr:+-G} "${pass[@]}"
+    [[ $named ]] || pass+=(--files-from=/dev/null); _owl_tar_lines -cvv --full-time --quoting-style=c --file=/dev/null --force-local ${incr:+-G} "${pass[@]}"; [[ $why ]] && return
     if [[ $ended == usage ]]; then _owl_fails "tar stops with an error: ${says[0]#tar reports: }"; job=none; return; fi
     [[ $verify && $ended != ok ]] && { why="-W is not covered yet when something goes wrong: ${says[0]}"; return; }
     [[ $prog && $fatal ]] && { why="tar will stop halfway, and may have made $f by then or not: ${says[0]}"; return; }    # the program that packs opens it, at its own pace
@@ -6691,7 +6697,7 @@ _owl_tar_change() { # -A and --delete
   if [[ $job == A ]]; then                                                  # do its options go together?
     u=(); for p in "${pass[@]}"; do [[ $p == @(-o|--add-file=*) ]] || u+=("$p"); done
     if (( ${#u[@]} )); then
-      _owl_tar_lines -cvv --file=/dev/null --files-from=/dev/null "${u[@]}"
+      _owl_tar_lines -cvv --file=/dev/null --files-from=/dev/null "${u[@]}"; [[ $why ]] && return
       [[ $ended == usage ]] && { _owl_fails "tar stops with an error: ${says[0]#tar reports: }"; job=none; return; }
     fi
   fi
@@ -6709,7 +6715,7 @@ _owl_tar_change() { # -A and --delete
     [[ $ask && $names ]] && note=("${note[@]:0:n[6]}" "it will ask about each archive first" "${note[@]:n[6]}")
   elif (( there )); then last=fail
   elif (( ${#names[@]} )); then
-    _owl_tar_lines -tv --full-time --quoting-style=c --file="$f" --force-local "${pass[@]}"
+    _owl_tar_lines -tv --full-time --quoting-style=c --file="$f" --force-local "${pass[@]}"; [[ $why ]] && return
     [[ $up || $bad || $ended == usage ]] && { why="tar reports a problem with $f: ${says[0]#tar reports: }"; return; }
     note+=("${says[@]:0:2}"); [[ $ended == ok ]] || last=fail; (( ${#nm[@]} )) || return
     [[ $ended == part ]] && last=unknown
@@ -6737,7 +6743,7 @@ _owl_tar_unpack() {
   for q in "${pass[@]}"; do
     [[ $q == --directory=* ]] || u+=("$q"); done                            # where it goes doesn't change what is in the list
   list=(-tv --full-time --quoting-style=c --show-transformed-names --file="$f" --force-local ${zip:+"$zip"} "${u[@]}"); u=()
-  _owl_tar_lines "${list[@]}"
+  _owl_tar_lines "${list[@]}"; [[ $why ]] && return
   if (( ! ${#nm[@]} )) && [[ $ended != ok ]]; then
     note+=("${says[@]:0:2}"); (( ${#says[@]} )) || note+=("tar stops with an error"); last=fail; return
   fi
@@ -6993,6 +6999,7 @@ _owl_tee() { # something | tee [-a] file...
   _owl_words "$@" && _owl_only aip '--append|--ignore-interrupts' || return
   local f t l=() keys=()
   for f in "${args[@]}"; do
+    (( me != EUID )) && [[ ! -e $f ]] && _owl_hidden "$f" && return
     [[ $f == */?(.) && ! -d $f ]] && { _owl_fails "there is no folder ${f%/*}, so tee skips it"; continue; }
     [[ -L $f ]] && { [[ -e $f ]] || { why="$f is a broken link"; return; }; f=$(realpath -- "$f"); f=${f#"$PWD"/}; }
     [[ $f != */* || -d ${f%/*}/ ]] || { _owl_fails "there is no folder ${f%/*}, so tee skips it"; continue; }
@@ -7484,6 +7491,7 @@ _owl_unzip() {
   if [[ $given_ ]]; then
     c=${dir%"${dir##*[!/]}"}; c=${c:-/}
     if [[ -d $c ]]; then [[ -x $c ]] && _owl_may x "$c" || { why="you may not look inside $c"; return; }
+    elif [[ ! -e $c ]] && (( me != EUID )) && _owl_hidden "$c"; then return
     elif [[ $fresh ]]; then why="$c is not there, and with -f unzip then works in this folder"; return
     elif [[ -e $c || -L $c ]]; then _owl_fails "$c is not a folder, so unzip will stop"; return
     elif [[ $c == */* && ! -d ${c%/*}/ ]]; then _owl_fails "there is no folder ${c%/*}, so unzip will stop"; return
@@ -7989,13 +7997,14 @@ _owl_zip_list() { # which files it would take, or take out, into nm. The real zi
     for e in "${names[@]}"; do [[ -e $e ]] && { total=1 nm=() last=maybe; return; }; done; why="there are too many files to look through"; return 1
   elif [[ $code != 0 ]]; then
     if [[ $err == *"Nothing to do"* ]]; then total=0; return; fi
+    [[ $err == *"no read permission"* ]] && (( me != EUID )) && { why="you may not read a file that zip reads here"; return 1; }
     _owl_fails "zip stops with an error: ${err:-it ended with $code}"; return 1
   fi
 }
 _owl_zip_read() { # may it read all of them?
-  local p r shut=; (( ${#names[@]} > 1 )) && for p in "${names[@]}"; do [[ $p == */ && -L ${p%/} ]] && { why="$p is a link to a folder, and zip may take it for two things with one name"; return 1; }; done
+  local p i r shut=; (( ${#names[@]} > 1 )) && for p in "${names[@]}"; do [[ $p == */ && -L ${p%/} ]] && { why="$p is a link to a folder, and zip may take it for two things with one name"; return 1; }; done
   [[ $del_ || ! $deep && ${#names[@]} -eq 0 ]] && return
-  for p in "${nm[@]:0:BASHOWL_LIMIT}"; do [[ -e $p || -L $p ]] || p=/$p; [[ -e $p && ! -L $p ]] || continue; _owl_read "$p"; r=$?; (( r )) && { shut=$p; break; }; done
+  for p in "${nm[@]:0:BASHOWL_LIMIT}"; do [[ -e $p || -L $p ]] || p=/$p; [[ -e $p && ! -L $p ]] || continue; _owl_read "$p" && continue; i=$?; shut=$p r=$i; (( i == 2 )) || break; done    # 2: they may and you may not
   [[ $shut ]] || return 0
   [[ $gone ]] && { why="you may not read $shut, and zip then leaves some files where they are"; return 1; }
   [[ $test_ ]] && { why="you may not read $shut, and with -T zip may then change nothing"; return 1; }
@@ -8098,7 +8107,7 @@ cat > "$1/zstd.bash" <<'END_OF_THIS_PART' || return
 _owl_unzstd() { local un_=1; _owl_zstd "$@"; }
 _owl_zstd() {
   _owl_load gzip && _owl_installed || return
-  local bench= w v un=$un_ job= force= keep=1 recurse= only= to= into= hush=0 quiet= plain= dict= all pass=() out T e i p k d file sound kept= end=.zst o where
+  local bench= w v un=$un_ job= force= keep=1 recurse= only= to= into= hush=0 quiet= plain= dict= reads= all pass=() out T e i p k d file sound kept= end=.zst o where
   local look=() order=() deep=() keys=(); local -A now=() had=() hard=() path=()
   _owl_pack_all "$@" || return; all=("${reply[@]}") args=(); i=0
   while (( i < ${#all[@]} )); do
@@ -8142,6 +8151,7 @@ _owl_zstd() {
   [[ $to && $into ]] && { why="-o with --output-dir-flat is not covered yet"; return; }
   if [[ $into ]]; then [[ -d $into ]] || { why="$into is not a folder yet, and not every zstd makes it"; return; }; [[ $into == / ]] || into=${into%/}; fi
   if [[ $to ]]; then
+    (( me != EUID )) && [[ ! -e $to ]] && _owl_hidden "$to" && return
     (( ${#args[@]} > 1 )) && [[ -d $to || $to == */* && ! -d ${to%/*}/ ]] && { why="zstd cannot write $to, and some versions ask something first"; return; }
     [[ -L $to && ! -e $to ]] && { why="$to is a broken link, and not every zstd does the same then"; return; }
     [[ -d $to ]] && { _owl_fails "$to is a folder, so $cmd cannot write to it"; return; }
@@ -8190,7 +8200,11 @@ _owl_zstd_next() { # v becomes the word after an option
   v=${all[i++]}; [[ $v != -* ]] || { _owl_fails "$cmd stops with an error: after $w comes $v, which starts with a dash"; return 1; }
 }
 _owl_zstd_ends() { # name : e becomes the ending zstd knows it by, if any
-  for e in .zst .tzst .gz .tgz .lzma .xz .txz .lz4 .tlz4; do [[ ${1##*/} == ?*"$e" ]] && return; done; e=
+  for e in .zst .tzst .gz .tgz .lzma .xz .txz .lz4 .tlz4; do
+    [[ ${1##*/} == ?*"$e" ]] || continue; [[ $e == *zst ]] && return
+    reads=${reads:-$(command zstd -H 2>/dev/null)}; case $e in .gz | .tgz) e=gzip$e ;; .lzma) e=lzma$e ;; *xz) e=xz$e ;; *) e=lz4$e ;; esac
+    [[ $reads == *"--format=${e%.*}"* ]] && { e=.${e#*.}; return; }; break                   # Fedora's reads only its own files
+  done; e=
   [[ ${1##*/} == .@(t|)@(zst|gz|lzma|xz|lz4) ]] && why="a name such as $1 is not covered yet"
   [[ $1 == *.zstd ]] && why="not every zstd knows the ending .zstd"; return 1
 }
@@ -8221,6 +8235,7 @@ _owl_zstd_one() { # -o with several files: all go into one
 _owl_zstd_knows() { # lets the real one read these options, with nothing to do. Most take a value, and not every version knows all of them
   local w; timeout -s KILL .3 "$cmd" -z "${pass[@]}" -qc &>/dev/null </dev/null && return
   for w in "${pass[@]}"; do [[ $w == -D ]] && break; timeout -s KILL .3 "$cmd" -z "$w" -qc &>/dev/null </dev/null || { _owl_fails "$cmd stops with an error: $w is not possible here"; return 1; }; done
+  [[ $dict && ! -r $dict ]] && (( me != EUID )) && { why="you may not read $dict"; return 1; }
   [[ $dict ]] && { _owl_fails "$cmd cannot use $dict"; return 1; }
   _owl_fails "$cmd stops with an error: these options do not go together"; return 1
 }
