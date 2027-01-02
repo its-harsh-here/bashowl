@@ -61,7 +61,9 @@ _owl_meets() { # file : a > or >> has opened it before this code starts. Does th
   [[ $acts ]] || (( m[0] + m[1] + m[2] + m[3] + m[4] > n[0] + n[1] + n[2] + n[3] + n[4] )) || return   # rm x changes nothing when x is not there, but > x makes it
   if [[ $ran != *["*?[~\$\`"]* && $ran != *"${1##*/}"* && ! $ran =~ (^|[^[:alnum:]_])(cd|find|git)([^[:alnum:]_]|$) ]]; then
     read -r -d '' -a words <<<"${ran//[\'\";&|()<>]/ }"
-    _owl_once "$1" "${del[@]:n[0]}" "${over[@]:n[1]}" "${make[@]:n[2]}" "${chg[@]:n[3]}" "${moved[@]:n[4]}" "${words[@]}" || return 0
+    words+=("${del[@]:n[0]}" "${over[@]:n[1]}" "${make[@]:n[2]}" "${chg[@]:n[3]}" "${moved[@]:n[4]}")
+    for p in "${words[@]}"; do [[ -L ${p%"${p##*[!/]}"} ]] && words+=("$(realpath -m -- "$p")"); done     # rm -r link/ empties the folder behind it
+    _owl_once "$1" "${words[@]}" || return 0
     for p in "${keys[@]:1}"; do [[ ${keys[0]}/ == "$p"/* ]] && break; p=; done; [[ $p ]] || return
   fi
   why="the code may work on $1 too, and the shell opens that first"

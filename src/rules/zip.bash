@@ -222,6 +222,9 @@ _owl_zip_list() { # which files it would take, or take out, into nm. The real zi
       '  '*) [[ $head ]] && nm+=("${l:2}") ;;
     esac
   done < <(timeout -s KILL .25 zip -sf "${pass[@]}" "${x[@]}" 2>&1 </dev/null; printf '\n=%s\n' "$?")
+  [[ ! $del_ && "${names[*]}" == *[*?[]* ]] && for e in "${nm[@]}"; do      # a pattern for what is in the archive: a link there can be a folder here, and zip then warns
+    [[ $e != */ && -L $e && -d $e ]] && { last=maybe; break; }
+  done
   if [[ $code == 137 || $code == 124 ]]; then
     [[ $gone || $action || -e $f || " ${pass[*]}" == *" --"@(include|exclude|from-date|before-date)=* ]] && { why="there are too many files to look through"; return 1; }
     for e in "${names[@]}"; do [[ -e $e ]] && { total=1 nm=() last=maybe; return; }; done; why="there are too many files to look through"; return 1

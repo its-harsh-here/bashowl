@@ -1313,6 +1313,9 @@ _owl_redirect() { # operator word
     [[ $p -ef $w ]] && { why="$w is also among the files $cmd works on"; return; }
   done
   _owl_once "$w" "${opened[@]}" "${args[@]}" || return; k=${keys[0]}
+  for p in "${args[@]}"; do                                                # a link to a folder, where the command goes through it
+    [[ -L ${p%"${p##*[!/]}"} && -d $p && ( $p == */ || $cmd != @(rm|mv|ln|unlink|rmdir) ) && $k/ == "$(realpath -- "$p")"/* ]] && { why="$w is also among the files $cmd works on"; return; }
+  done
   for (( d = 1; d < ${#keys[@]}; d++ )); do
     p=${keys[d]}
     if (( d > ${#opened[@]} )); then                                       # bash opens it before the command looks at its files
@@ -2376,7 +2379,9 @@ _owl_meets() { # file : a > or >> has opened it before this code starts. Does th
   [[ $acts ]] || (( m[0] + m[1] + m[2] + m[3] + m[4] > n[0] + n[1] + n[2] + n[3] + n[4] )) || return   # rm x changes nothing when x is not there, but > x makes it
   if [[ $ran != *["*?[~\$\`"]* && $ran != *"${1##*/}"* && ! $ran =~ (^|[^[:alnum:]_])(cd|find|git)([^[:alnum:]_]|$) ]]; then
     read -r -d '' -a words <<<"${ran//[\'\";&|()<>]/ }"
-    _owl_once "$1" "${del[@]:n[0]}" "${over[@]:n[1]}" "${make[@]:n[2]}" "${chg[@]:n[3]}" "${moved[@]:n[4]}" "${words[@]}" || return 0
+    words+=("${del[@]:n[0]}" "${over[@]:n[1]}" "${make[@]:n[2]}" "${chg[@]:n[3]}" "${moved[@]:n[4]}")
+    for p in "${words[@]}"; do [[ -L ${p%"${p##*[!/]}"} ]] && words+=("$(realpath -m -- "$p")"); done     # rm -r link/ empties the folder behind it
+    _owl_once "$1" "${words[@]}" || return 0
     for p in "${keys[@]:1}"; do [[ ${keys[0]}/ == "$p"/* ]] && break; p=; done; [[ $p ]] || return
   fi
   why="the code may work on $1 too, and the shell opens that first"
@@ -7942,6 +7947,9 @@ _owl_zip_list() { # which files it would take, or take out, into nm. The real zi
       '  '*) [[ $head ]] && nm+=("${l:2}") ;;
     esac
   done < <(timeout -s KILL .25 zip -sf "${pass[@]}" "${x[@]}" 2>&1 </dev/null; printf '\n=%s\n' "$?")
+  [[ ! $del_ && "${names[*]}" == *[*?[]* ]] && for e in "${nm[@]}"; do      # a pattern for what is in the archive: a link there can be a folder here, and zip then warns
+    [[ $e != */ && -L $e && -d $e ]] && { last=maybe; break; }
+  done
   if [[ $code == 137 || $code == 124 ]]; then
     [[ $gone || $action || -e $f || " ${pass[*]}" == *" --"@(include|exclude|from-date|before-date)=* ]] && { why="there are too many files to look through"; return 1; }
     for e in "${names[@]}"; do [[ -e $e ]] && { total=1 nm=() last=maybe; return; }; done; why="there are too many files to look through"; return 1

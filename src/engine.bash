@@ -670,6 +670,9 @@ _owl_redirect() { # operator word
     [[ $p -ef $w ]] && { why="$w is also among the files $cmd works on"; return; }
   done
   _owl_once "$w" "${opened[@]}" "${args[@]}" || return; k=${keys[0]}
+  for p in "${args[@]}"; do                                                # a link to a folder, where the command goes through it
+    [[ -L ${p%"${p##*[!/]}"} && -d $p && ( $p == */ || $cmd != @(rm|mv|ln|unlink|rmdir) ) && $k/ == "$(realpath -- "$p")"/* ]] && { why="$w is also among the files $cmd works on"; return; }
+  done
   for (( d = 1; d < ${#keys[@]}; d++ )); do
     p=${keys[d]}
     if (( d > ${#opened[@]} )); then                                       # bash opens it before the command looks at its files
