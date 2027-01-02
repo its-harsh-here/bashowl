@@ -169,12 +169,13 @@ _owl_chmod_one() {
     been[$ino]=1; [[ $link ]] || (( new & 06000 )) || { like[$sig]=-; (( new != m )) && like[$sig]=$what; }
   fi
   [[ $t == d ]] || return
-  w=; if (( ! me )) && ! { (( me == EUID )) && _owl_weak; }; then [[ $rec && ! ( -r $p && -x $p ) ]] && more=1; return; fi
+  w=; if (( ! me )) && ! { (( me == EUID )) && _owl_shuts "$u" "$g"; }; then [[ $rec && ! ( -r $p && -x $p ) ]] && more=1; return; fi
   if [[ $u == "$me" ]]; then
     (( new & 0100 )) || { if [[ $top ]]; then w=${real[k]}; else w=$(realpath -- "$p"); fi; shut[${w:-/}]=$p; w=1; }
     (( new & 0400 )) || w=2
     [[ $rec ]] || return
     if [[ $w ]]; then
+      (( me )) || { _owl_known gid "$g"; (( $? != 2 )) || { why="this container may not know the group of $p"; return; }; }
       skip=$p; [[ $w == 1 ]] && _owl_empty "$p" || _owl_fails "$( (( new != old )) && echo "this closes $p to you too, so" || echo "$p is closed to you, so") chmod cannot go inside"
     elif [[ ! -r $p || ! -x $p ]]; then more=1; fi                          # it opens by then, but for now nobody can look inside
   elif [[ $rec ]] && ! _owl_may rx "$p"; then skip=$p; _owl_fails "you may not look inside $p"
@@ -205,6 +206,10 @@ _owl_weak() { # has root fewer rights here than elsewhere? confined becomes no, 
   local k; (( me == 0 || me == 65534 )) || return 1
   if [[ ! $confined ]]; then confined=no; for k in 0 1 3; do _owl_can $k; case $? in 1) confined=ids ;; 2) confined=less; break ;; esac; done; fi
   [[ $confined != no ]]
+}
+_owl_shuts() { # owner group : can permissions keep root at the keyboard out of such a folder? Not where the container knows both
+  _owl_weak || return; _owl_can 1; case $? in 0) return 1 ;; 2) return 0 ;; esac
+  ! { _owl_known uid "$1" && _owl_known gid "$2"; }
 }
 _owl_known() { # uid or gid, number : does this container know it? 0 yes, 1 no, 2 it shows up as nobody, which can mean both
   local a b c

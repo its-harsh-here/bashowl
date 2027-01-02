@@ -1287,6 +1287,7 @@ KNOWN = {
         'sed 1d nofile || cp a.log new.txt',
     ],
     'chmod': [
+        'chmod -v 644 src/inc/a.h ./src -R || echo hi > after',  # your own folder is closed to you by then, but not to root
         'chmod 644 other/src/inc other',  # afterwards, nobody gets through other to see where its link src leads
         'chmod 600 src src/main.c',
         'chmod 600 src/main.c src',

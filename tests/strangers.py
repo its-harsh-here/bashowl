@@ -8,7 +8,7 @@ One container makes the files. The next one knows fewer users, so to its root so
 (65534) is unknown there too, or it is a user like any other. Each command is previewed in root's shell, and with sudo by an ordinary user.
 """
 
-import collections, os, shutil, subprocess, sys, tempfile
+import collections, os, re, shutil, subprocess, sys, tempfile
 import images
 
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src')
@@ -16,7 +16,7 @@ TOOL = os.getuid() and shutil.which('podman') or sys.exit('This needs podman, st
 CASES = '''chown 0 mine|chown 5 theirs|chown 5 daemons|chown 5 nobodys|chown 5000 mine|chown 5000:0 mine|chown :5000 mine|chown -R 5 .|chown -R 0:0 tree|chown 5 mygroup|chgrp 5 theirs
 chgrp 5000 mine|chgrp 5 daemons|chown --from=0 5 mine theirs|chown -h 5 link|chown 5 link|chown 5 secret|chown : theirs|chown 5 mine theirs daemons|chown 5 theirtool
 chmod 600 mine|chmod 600 theirs|chmod 600 daemons|chmod 600 nobodys|chmod 600 secret|chmod -R go= .|chmod -R go= tree|chmod 700 tree|chmod 600 link|chmod 600 mygroup|chmod g+s mygroup|chmod 644 theirs
-chmod -x theirtool|chmod 600 mine theirs|chmod 600 theirs mine|chmod -R u+w tree/in
+chmod -x theirtool|chmod 600 mine theirs|chmod 600 theirs mine|chmod -R u+w tree/in|chmod -R 644 own|chmod -R 600 own/in own|chmod -R 600 odd|chmod -R 644 own || echo x > after|chmod -R 600 odd || echo x > after
 touch mine|touch theirs|touch open|touch -d 2020-01-01 open|touch -d 2020-01-01 daemons|touch -d 2020-01-01 nobodys|touch -a open|touch tree/new|touch wide/new|touch -h link|touch -h lost|touch secret|touch new
 rm mine|rm -f theirs|rm -f tree/f|rm -rf tree|rm -rf wide|rm -f sticky/f|rm -rf sticky|rm -f wide/f|rm -f nobodys|rm -rf .//tree mine|rmdir tree/in|rmdir empty|rm -rf closed|rm -rf closed mine
 mkdir tree/new|mkdir wide/new|mkdir new|truncate -s 0 theirs|truncate -s 0 open|truncate -s 0 mine|truncate -s 0 theirtool|unlink tree/f|unlink theirs
@@ -26,11 +26,12 @@ ln theirs new|ln open new|ln secret new|ln -s theirs new|ln -sf mine theirs|ln -
 sed -i s/x/y/ mine|sed -i s/x/y/ theirs|sed -i s/x/y/ daemons|sed -i s/x/y/ tree/f|tee open < mine|tee theirs < mine|shred -u theirs|shred -u mine|install mine theirs|install -o 5000 mine new|install -o 5 mine new|install -m 600 mine tree
 tar xf t.tar|tar xf t.tar -C tree|tar xf t.tar -C wide|tar cf new.tar theirs|tar cf new.tar secret|find . -name f -delete|find tree -delete|find wide -type f -delete
 echo x > theirs|echo x > open|echo x > tree/new|echo x > mytool|echo x >> secret|dd if=mine of=theirs|dd if=mine of=open
-gzip mine|gzip theirs|gzip -k theirs|gzip -f secret|gunzip -f g.gz|xz -f theirs|xz -k mine|zstd -q theirs|bzip2 tree/f|zip z.zip theirs|zip -m z.zip mine|zip -m z.zip theirs|zip z.zip secret|unzip -o -q s.zip|unzip -o -q s.zip -d tree|unzip -o -q s.zip -d wide'''.replace('\n', '|').split('|')
+gzip mine|gzip theirs|gzip -k theirs|gzip -f secret|gunzip -f g.gz|xz -f theirs|xz -k mine|zstd -q theirs|bzip2 tree/f|zip z.zip theirs|zip -m z.zip mine|zip -m z.zip theirs|zip z.zip secret|unzip -o -q s.zip|unzip -o -q s.zip -d tree|unzip -o -q s.zip -d wide'''
+CASES = re.split(r'(?<!\|)\|(?!\|)', CASES.replace('\n', '|'))
 MAKE = '''umask 022; for n in $(seq "$1"); do mkdir -p /work/$n && cd /work/$n && mkdir tree tree/in wide sticky empty closed
 for f in mine theirs daemons nobodys secret open mygroup mytool theirtool tree/f tree/in/f wide/f sticky/f closed/f; do echo x > $f; done; ln -s theirs link; tar cf t.tar --owner=5000 mine; gzip -c mine > g.gz; zip -q s.zip mine; touch -d 2024-01-01 *
 chmod 777 wide; chmod 1777 sticky; chmod 666 open; chmod 600 secret; chmod 755 mytool theirtool; chmod 700 closed; chown 1 daemons; chown 1000:1000 nobodys; chown :5000 mygroup
-chown -Rh 5000:5000 theirs secret open link theirtool tree wide sticky closed; chmod u+s mytool theirtool; ln -s nofile lost; chown -h 1 lost; done'''
+chown -Rh 5000:5000 theirs secret open link theirtool tree wide sticky closed; chmod u+s mytool theirtool; ln -s nofile lost; chown -h 1 lost; mkdir -p own/in odd/in; echo x > own/in/f; echo x > odd/f; chown -R :5000 odd; done'''
 LOOK = r'''look() { find . -mindepth 1 -printf '%p\t%y %m %U:%G %i %s %T@ %l\n' | sort; }
 say() { enable -f /opt/bashowl/bashowl.so bashowl && bashowl on /opt/bashowl/engine.bash; bashowl explain "$1"; echo ==; ( BASHOWL_RAW=1; bashowl explain "$1" ); }; export -f say
 n=0; for line; do cd /work/$((++n)) || exit; say "$line"; echo ==; setpriv --reuid 1 --regid 1 --clear-groups bash --norc -c 'say "$1"' x "sudo bash -c ${line@Q}"; echo ==
@@ -51,12 +52,14 @@ def compare(shown, raw, before, after):
     norm = lambda d: {os.path.normpath(k): v for k, v in d.items()}
     a, b = norm(before), norm(after)
     gone, new = a.keys() - b.keys(), b.keys() - a.keys()
+    shut = {k for k, v in b.items() if v[0] == 'd' and not int(v.split()[1], 8) & 0o100 and not any(x.startswith(k + '/') for x in b)}
+    gone -= {x for x in gone if any(x.startswith(k + '/') for k in shut)}  # still there, but root can't look inside any more
     parents = {os.path.dirname(x) or '.' for x in gone | new}
     changed = {k for k in a.keys() & b.keys() if a[k] != b[k] and not (k in parents and a[k].split()[:3] == b[k].split()[:3])}
     told = set().union(*said.values()) - {''}
     real = gone | new | changed
     top = lambda s: {x for x in s if not any(x != y and x.startswith(y + '/') for y in s)}
-    missed = {x for x in top(gone) | top(new) | changed if x not in told and not any(x.startswith(t + '/') for t in told)}
+    missed = {x for x in top(gone) | top(new) | changed if x not in told and not any(x.startswith(t + '/') for t in told - said['chg'])}
     extra = {x for x in told if x in a and x not in real and x not in said.get('warn', ()) and x not in said.get('note', ())}
     return f'missed {missed}, and said {extra} without reason: {shown!r}' if missed or extra else ''
 
