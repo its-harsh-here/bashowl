@@ -187,6 +187,8 @@ One line for each choice, newest last.
 - `bash -c '...'` is looked into in a copy of the copy, because that shell has neither your variables nor your options, and may change its folder.
 - A variable in `sudo bash -c '...'` that you have set gets "no preview": whether `sudo` passes it on depends on its settings. One that isn't set is empty there as well.
 - `sh -c '...'` is looked into only when nothing in it means something else in bash, because sh is dash on Debian.
+- `bash -c '...' > file` is declined when the code may work on that file as well, because the shell opens it before the code starts.
+- `tar -u` and `tar -r` behind `sudo` are declined when you may not read what they would add.
 - `git`, `pkill` and `killall` behind `sudo -u NAME` are declined: git reads that user's settings, and the other two see other programs.
 - `run0` is tested in containers with systemd of their own, because it asks systemd to start the command. Debian 12 and Ubuntu don't have it.
 - In root's shell, the random tests leave out what root could change outside the scratch folder, such as `chmod 600 /etc/passwd`. For others these are refused, and that is tested.
