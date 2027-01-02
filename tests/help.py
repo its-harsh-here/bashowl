@@ -8,8 +8,8 @@ It installs bashowl into a scratch folder, because "make install" finishes the m
 import glob, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# These exist, but aren't for people: the engine asks the plugin with "expand", "kind" and "runs", and the tests read BASHOWL_RAW.
-INTERNAL = {'expand', 'kind', 'runs', 'BASHOWL_RAW'}
+# These exist, but aren't for people: the engine asks the plugin with "expand", "forget", "kind", "may", "runs" and "split", and the tests read BASHOWL_RAW.
+INTERNAL = {'expand', 'forget', 'kind', 'may', 'runs', 'split', 'BASHOWL_RAW'}
 res = []
 
 

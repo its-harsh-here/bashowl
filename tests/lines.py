@@ -7,8 +7,10 @@
 The commands are those in src/commands.txt. Nothing is run: a line is typed, read, and cleared again.
 """
 
-import os, re, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
+
+import fakes
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if '--typed' in sys.argv:
@@ -70,7 +72,7 @@ def uses():
 
 
 def explain(lines, folder):
-    run = subprocess.run(['bash', '--norc', '-c', ASK, ROOT + '/src', *lines], cwd=folder, env=dict(PATH=os.environ['PATH'], LANG='C.UTF-8', HOME='/home/you'), capture_output=True, text=True)
+    run = subprocess.run(['bash', '--norc', '-c', ASK, ROOT + '/src', *lines], cwd=folder, env=dict(PATH=f'{AT}/fakes:' + os.environ['PATH'], LANG='C.UTF-8', HOME='/home/you'), capture_output=True, text=True)
     return [r.strip() for r in run.stdout.split('==\n')[:-1]]
 
 
@@ -94,6 +96,8 @@ def typed(pairs, folder):
     return wrong
 
 
+AT = tempfile.mkdtemp(prefix='bashowl-fakes-')
+fakes.make(AT)
 with tempfile.TemporaryDirectory(prefix='bashowl-lines-') as folder:
     pairs = list(uses())
     with ThreadPoolExecutor(PARTS) as pool:
@@ -107,6 +111,10 @@ with tempfile.TemporaryDirectory(prefix='bashowl-lines-') as folder:
     assert not os.listdir(folder), 'something was made'
 need = sum(w for _, w in pairs)
 print(f'{live.system("") + ", typed: " if "--typed" in sys.argv else ""}{need} lines that may change something and {len(pairs) - need} that only read, {len(wrong)} not as they should be')
+calls = fakes.called(AT)
+shutil.rmtree(AT)
+for c in calls:
+    print('  THE PREVIEW RAN', c)
 for c, rows in wrong:
     print('  WRONG', c, '|', rows or 'shows nothing')
-sys.exit(bool(wrong))
+sys.exit(bool(wrong or calls))

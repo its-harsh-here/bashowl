@@ -1,0 +1,10 @@
+# run0 needs systemd to be running, so these images have it on top of a test image. tests/images.py builds them for --image bashowl-test:NAME-run0.
+ARG BASE
+FROM $BASE
+RUN if command -v apt-get; then \
+        apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv libpam-systemd && rm -rf /var/lib/apt/lists/*; \
+    else \
+        dnf install -y --setopt=install_weak_deps=False systemd && dnf clean all; \
+    fi
+# Without podman's help, systemd needs the newer kind of control groups at its usual place.
+RUN printf '%s\n' '#!/bin/sh' 'umount -R /sys/fs/cgroup; mount -t cgroup2 none /sys/fs/cgroup && exec /sbin/init' > /start && chmod 755 /start

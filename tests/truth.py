@@ -15,8 +15,8 @@ rows that stand under it, and do what they say. The container has no network, an
 computer except one new folder under /tmp and the plugin, which it cannot change.
 """
 
-import argparse, atexit, collections, concurrent.futures, functools, hashlib, inspect, json, os, random, re, shlex, shutil, stat, subprocess, sys, tempfile
-import images, rules
+import argparse, atexit, collections, concurrent.futures, functools, hashlib, inspect, json, os, random, re, shlex, shutil, stat, subprocess, sys, tempfile, time
+import fakes, images, rules
 
 ap = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__)
 ap.add_argument('count', type=int)
@@ -25,6 +25,9 @@ ap.add_argument('--image', default='')
 ap.add_argument('--removals', action='store_true')
 ap.add_argument('--only', default='', help='only these commands, as in chmod,chown')
 ap.add_argument('--made-up', action='store_true', help='only random commands, without the fixed list of old mistakes')
+ap.add_argument('--wrapped', action='store_true', help='put sudo, su -c, bash -c and the like before every command')
+ap.add_argument('--declined', action='store_true', help='print the commands that get no preview, and why')
+ap.add_argument('--match', default='', help='make up as many commands, but run only those with this text, as one that went wrong with that --seed')
 ap.add_argument('--show', type=int, default=12, help='how many misses to print')
 A = ap.parse_args()
 R = random.Random(A.seed)
@@ -39,16 +42,18 @@ INSIDE = []
 ROOT = not os.getuid()  # root never meets a permission problem, so a test that root starts goes on as "nobody"
 USER, GROUP = (65534, 65534) if ROOT else (os.getuid(), os.getgid())
 OURS = A.image.startswith('bashowl-test:')
+BOOT = OURS and A.image.endswith('-run0')  # systemd runs in this one, because run0 asks it to start the command
 if A.image:
     tool = (
-        shutil.which('docker' if ROOT else 'podman')
-        or shutil.which('docker')
+        shutil.which('docker' if ROOT or BOOT else 'podman')  # systemd starts more surely in docker
+        or shutil.which('podman' if BOOT else 'docker')
         or sys.exit('This needs podman or docker. On Debian, as an ordinary user: sudo apt install podman')
     )
     name = os.path.basename(TOP).lower().replace('_', '-')
     PLUGIN = '/opt/bashowl'
     images.build(tool, A.image)
     keep = ['--userns=keep-id'] if tool.endswith('podman') else []
+    more, start = images.booted(tool) if BOOT else ([], ['sleep', 'infinity'])
     subprocess.run(
         [
             tool,
@@ -61,26 +66,39 @@ if A.image:
             'none',
             '--hostname',
             'localhost',  # sudo complains about a name it can't look up
-            '--user',
-            f'{USER}:{GROUP}',
+            *(['--user', '0'] if BOOT else ['--user', f'{USER}:{GROUP}']),
             '--group-add',  # a second group, which chgrp may give files to
             '100',
             *keep,
+            *more,
             '-v',
             f'{TOP}:{TOP}:z',
             '-v',
             f'{SRC}:{PLUGIN}:ro,z',
             A.image,
-            'sleep',
-            'infinity',
+            *start,
         ],
         check=True,
         stdout=subprocess.DEVNULL,
     )
     atexit.register(subprocess.run, [tool, 'kill', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     INSIDE = [tool, 'exec', name]
+    if BOOT:
+        INSIDE = [tool, 'exec', '--user', f'{USER}:{GROUP}', name]
+        for _ in range(60):
+            if subprocess.run([tool, 'exec', name, 'systemctl', 'is-system-running'], capture_output=True, text=True).stdout.strip() in ('running', 'degraded'):
+                break
+            time.sleep(0.5)
     if OURS and subprocess.run([*INSIDE, 'sudo', 'true'], stdin=subprocess.DEVNULL).returncode:
         sys.exit(f'An ordinary user cannot use sudo in {A.image}.')
+    if OURS:  # pkexec asks these two. systemd has started the first one already
+        start = 'mkdir -p /run/dbus && dbus-daemon --system --fork && for p in /usr/lib/polkit-1/polkitd /usr/libexec/polkitd; do [ ! -x $p ] || exec $p --no-debug; done'
+        if not BOOT:
+            subprocess.run([tool, 'exec', '-d', '--user', '0', name, 'sh', '-c', start], check=True)
+        for how in (*(['run0 true'] * BOOT), 'doas true', "su -c true", 'for i in 1 2 3 4 5 6 7 8 9; do pkexec true && break; sleep 1; done; pkexec true'):
+            ran = subprocess.run([*INSIDE, 'bash', '-c', how + ' || exit 1; true'], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            if ran.returncode:
+                sys.exit(f'An ordinary user cannot use {how.split()[-2]} in {A.image}: {ran.stderr.strip()}')
 if ROOT:
     if not INSIDE:
         PLUGIN = shutil.copytree(SRC, TOP + '/plugin')  # nobody may not be allowed to look inside root's folders
@@ -100,6 +118,9 @@ THERE = subprocess.run(INSIDE + ['sh', '-c', 'for x in gzip gunzip uncompress bz
 VERSION = subprocess.run(INSIDE + ['cp', '--version'], capture_output=True, text=True).stdout.split('\n')[0].split(' ')[-1]
 if OURS and not GIT:
     sys.exit('This needs git, on this computer and in the image.')
+
+found = subprocess.run([*INSIDE, 'bash', '-c', 'for n; do type -P "$n" > /dev/null && echo "$n"; done; grep -qs keep-cwd "$(type -P pkexec)" && echo keep; true', 'x', *fakes.NAMES], capture_output=True, text=True).stdout.split()
+fakes.make(TOP, [n for n in found if n != 'keep'], 'keep' in found)
 
 F = [
     'a.log',
@@ -238,7 +259,9 @@ def snap(d):  # type, content, mode, owner, group and size of everything
 
 def root_snap(d):  # the same seen by root, who can look everywhere
     code = 'import hashlib, json, os, stat, sys\n' + inspect.getsource(snap) + 'print(json.dumps(snap(sys.argv[1])))'
-    run = subprocess.run([*INSIDE, 'sudo', 'python3', '-c', code, d], capture_output=True, text=True, errors='surrogateescape', check=True)
+    run = subprocess.run([*INSIDE, 'sudo', 'python3', '-c', code, d], capture_output=True, text=True, errors='surrogateescape')
+    if run.returncode:
+        raise RuntimeError(f'root could not look at {d}: {run.stderr[-400:]}')
     return {k: tuple(v) for k, v in json.loads(run.stdout).items()}
 
 
@@ -387,6 +410,16 @@ def mix(opts, words):  # options usually come first, but the tools take them any
     return ' '.join(l)
 
 
+# What runs a command as somebody else, or in another shell. Every command is also tried behind these.
+BEFORE = ['sudo'] * 4 + ['sudo -u other'] * 4 + ['sudo -n -H -u root --', 'sudo -uother', 'sudo --user=other', "sudo -u '#4321'", '/usr/bin/sudo', 'doas', 'doas', 'doas -u other', 'pkexec --keep-cwd', 'pkexec --keep-cwd --user other', 'pkexec', 'sudo sudo -u other', 'sudo env', 'nohup sudo']
+SHELLS = ['bash -c', 'sh -c', 'sudo bash -c', 'sudo bash -c', 'sudo sh -c', 'sudo -u other bash -c', 'sudo -u other bash -c', 'su -c', 'su -c', 'su root -c', 'su other -c', 'su other -c', 'doas sh -c', 'pkexec --keep-cwd bash -c', 'su - -c', 'bash -xc']
+
+if BOOT:
+    os.chmod(TOP, 0o711)  # run0 goes there by its full path, as the other user
+    BEFORE = ['run0', 'run0', 'run0 -D .', 'run0 -u other -D .', 'run0 --user=other --chdir=.', 'run0 -u other', 'run0 --nice=5 --', 'run0 sudo -u other']
+    SHELLS = ['run0 bash -c', 'run0 sh -c', 'run0 -u other -D . bash -c', 'run0 --user other -D . sh -c']
+BEHIND = re.compile(r'(\S*/)?(sudo|doas|su|pkexec|run0|nohup sudo) ')
+
 FREE = ' # clean.requireForce=false'  # one() then sets this in the scratch repository
 
 
@@ -394,8 +427,16 @@ def cmd():
     k, c = one_cmd()
     if k in (*EXACT, *PACKERS) and OURS and R.random() < (0.2 if k in EXACT else 0.1) and not c.startswith('TMPDIR'):  # root may do more, and sees more
         c = 'sudo ' + c
+    wrap = OURS and not c.startswith('TMPDIR') and FREE not in c and R.random() < (1 if A.wrapped else 0.25)
+    inside = R.random() < 0.4
+    if wrap and not inside:
+        c = f'{R.choice([b for b in BEFORE if k not in PACKERS or "nohup" not in b])} {c}'  # these run on a terminal, where nohup makes a file
     if k in ('mv', 'cp', 'install', 'ln', 'sed', 'tar', 'dd', 'rm', 'rmdir', 'unlink', 'shred', 'find', *EXACT, *PACKERS) and R.random() < 0.25:  # does it end with an error?
         c += R.choice([' && ', ' || ']) + 'echo hi > after'
+    if wrap and inside:
+        c = f'{R.choice(SHELLS)} {shlex.quote(c)}'
+        if R.random() < 0.15 and ' > after' not in c and k not in ('tar', *PACKERS):  # the outer shell opens this before the code starts
+            c += ' > ' + R.choice(['b.log', 'src/main.c', 'printed.txt', 'src/printed.txt'])
     return k, c
 
 
@@ -1863,7 +1904,7 @@ KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
     'bunzip2': ['bunzip2 new.bz2 no.bz2'],
     'bzip2': ['bzip2 -t way.bz2 > new.bz2 || cp a.log new.txt', 'bzip2 -V a.log', 'bzip2 -Vx && cp a.log new.txt', 'bzip2 -Vx a.log && cp a.log new.txt', 'bzip2 --license && cp a.log new.txt'],
     'xz': ['xz -l way.xz > new.xz || cp a.log new.txt', 'xz -dk new.xz new.lzma', 'cat a.log | xz -q - && cp a.log new.txt', 'cat no.xz | xz -d > new.out && cp a.log new.txt'],
-    'gzip': ['gzip -L -i a.log && cp a.log new.txt', 'gzip -r src/main.c src || cp a.log new.txt', 'gzip -d new.gz cut.gz', 'gzip --lzw a.log'],
+    'gzip': ['gzip -rf link src', 'gzip -L -i a.log && cp a.log new.txt', 'gzip -r src/main.c src || cp a.log new.txt', 'gzip -d new.gz cut.gz', 'gzip --lzw a.log'],
     'unzip': ['unzip -o way > t.zip || cp a.log new.txt', 'unzip -l twin2.zip > twin.zip || cp a.log new.txt', 'unzip -P x -P y t.zip', 'unzip -T t.zip nofile', 'unzip -M all.zip -d new', 'unzip -Z1 more.zip nofile && cp a.log new.txt', 'unzip -v no.zip && cp a.log new.txt', 'unzip -l t.zip nofile && cp a.log new.txt', 'unzip pass.zip', 'unzip t.zip a.log -d new b.log', 'unzip t.zip -x a.log -d new -x b.log', 'unzip -f t.zip -d new', 'unzip -L t.zip', 'unzip "*.zip"'],
     'zip': ['zip -u t.zip a.log > a.log && cp b.log new.txt', 'zip -ur t.zip src > b.log || cp a.log new.txt', 'zip twin2.zip a.log > twin.zip || cp a.log new.txt', 'zip way b.log > t.zip || cp a.log new.txt', 'zip -y new link/ src/../link', 'zip -ed t.zip nofile', 'zip -sf -m t.zip a.log', 'zip -Td t.zip "*"', 'zip -T new shut.txt', 'zip -P x -T new a.log', 'zip -f -k t.zip', 'zip -O new -tt 2001-01-01 t.zip', 'zip -s 0 new.x a.log', 'zip -T lost.zip && cp a.log new.txt', 'zip -f -j t.zip', 'zip new -dir/x app.log', 'zip t.zip nofile -T || cp a.log new.txt', 'zip -FS t.zip a.log', 'zip -um t.zip a.log', 'zip -jm new a.log', 'zip -rm - src > new.out', 'zip -TT true -T new a.log', 'zip new -@', 'zip -s 1m new a.log', 'zip lost.zip a.log', 'zip -F t.zip --out new'],
     'install': ['install -C -p a.log b.log', 'install -s a.log new', 'install -s nofile a.log -t docs', 'install -s --strip-program=x a.log new', 'install -d -m g=u src',
@@ -2052,6 +2093,7 @@ KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
 KNOWN_LOCKED = {  # These in a folder where notes.txt is read-only. link.txt leads to it, and chain leads to link.txt
     'chmod': ['chmod 600 notes.txt', 'chmod -R 700 notes.txt docs'],  # its owner may, also without the right to write
     'cp': ['cp -f a.log link.txt', 'cp --force -d a.log link.txt && cp a.log new.txt', 'cp -rf a.log chain', 'cp -f a.log notes.txt'],
+    'redir': ['echo hi >> notes.txt', 'mv a.log new.txt > notes.txt', 'mv b.log new.txt &>> notes.txt && rm a.log', 'sudo rm a.log > notes.txt || cp b.log new.txt'],
 }
 KNOWN_STRAY = {  # coreutils 9.1 puts these backups into the folder you are in, so they are declined there and right everywhere else
     'mv': ['mv --backup=simple notes.txt docs', 'mv --backup=never -t docs notes.txt'],
@@ -2070,6 +2112,80 @@ KNOWN_SHUT = {  # And these in a folder where build is read-only
         'tar xf dot.tar --recursive-unlink ./build/tmp',
     ],
 }
+KNOWN_BEHIND = {
+    'mktemp': ["su -c 'mktemp new.XXXX --tmpdir -p src -t'", "su -c 'mktemp -p docs new.XXXX'"],  # Behind sudo and the like, or in another shell. Each is filed under the command it runs
+    'rm': [
+        'sudo cd src; rm *.log',
+        "sudo bash -c 'cd src && rm a.log; rm main.c'",  # two folders in one line
+        "sudo bash -c 'rm -f $gone a.log && rm b.log'",
+        "bash -c 'rm *.log'",
+        "sh -c 'rm *.log && echo hi > after'",
+        "su -c 'rm $V'",  # su passes your variables on, and sudo doesn't
+        'sudo -s rm a.log "my file.txt"',
+        'sudo env rm a.log',
+        'sudo -nu root -- rm a.log',
+        'sudo time rm a.log || echo hi > after',
+        "sudo bash -c 'sudo -u root rm a.log' && rm b.log",
+        "doas sh -c 'rm a.log' > new.txt",
+        "pkexec --keep-cwd rm -r src",
+    ],
+    'redir': ["sudo sh -c 'echo hi > a.log'", "su -c 'cat a.log >> b.log'", "bash -c 'echo hi > a.log' > b.log"],
+    'cp': ['sudo p=b.log cp a.log new.txt', 'doas p=b.log cp a.log new.txt', 'command p=b.log cp a.log new.txt || cp a.log z', 'nohup p=b.log cp a.log new.txt || cp a.log z', 'sudo env p=b.log cp a.log new.txt', 'command env p=b.log cp a.log new.txt'],
+    'mv': ['doas mv a.log src', "sudo bash -c 'mv a.log src; cd build; mv a.log new'"],
+}
+KNOWN_BEHIND_DECLINED = {
+    'rm': [
+        "bash -c 'rm a.log' > a.log",
+        "bash -c 'rm nofile' > nofile",  # the > makes it first, and then there is something to delete
+        "su -c '! rm nofile && cp b.log new.txt' > nofile",
+        "sudo bash -c 'rm -r src' > src/new.txt",
+        'su - -c \'rm ~+/a.log\'',
+        'su - -c \'rm "$PWD/a.log"\'',
+        "sudo bash -c 'rm $V'",
+        "x=1 sudo bash -c 'rm $x'",
+        "bash -c 'x=a.log; rm $x'",
+        "bash -c 'rm $1' x a.log",
+        "sh -c 'rm {a,b}.log'",
+        "sudo bash -c 'rm /root/*'",  # we can't look in there
+        'pkexec rm a.log',  # it starts in /root
+        'sudo -i rm',
+        "su - -c 'rm a.log'",
+        'sudo -i rm a.log',
+        "pkexec bash -c 'rm a.log'",
+        'sudo rm -f /root/x',
+        'sudo -u other rm a.log',
+        "su other -c 'rm a.log'",
+    ],
+    'cp': ['sudo -- p=b.log cp a.log new.txt', 'sudo cp a.log /root/x', 'sudo cp a.log /root', "sudo bash -c 'cp a.log /root/x'"],
+    'mv': ['sudo mv a.log /root/', "bash -c 'mv a.log new.txt' > new.txt"],
+    'tar': ["sudo sh -c 'tar cf new.tar .' > new.txt"],
+    'find': ["bash -c 'find . -name new.txt -delete' > new.txt", 'pkexec find -delete', 'sudo find build -writable -delete || echo hi > after', "sudo -u other bash -c 'find . -readable -type f -delete'", "su - -c 'find -name x -delete'"],
+    'mkdir': ['sudo -i mkdir', 'pkexec mkdir -p'],
+    'redir': ["sudo bash -c 'echo hi > /root/x'", "pkexec bash -c 'echo hi > a.log'"],
+}
+KNOWN_OTHERS = {  # And these in a folder where everybody may make and delete files, while the files themselves stay yours
+    'gzip': ['sudo -u other gzip -f link.txt'],  # they can't get to this folder by its full path, and don't need to
+    'rm': ['sudo -u other rm a.log', "sudo -u '#4321' rm a.log", "su other -c 'rm a.log && cp b.log new.txt'", 'sudo -u other rm -f a.log b.log || echo hi > after'],
+    'mv': ['sudo -u other mv a.log new.txt', 'doas -u other mv -f a.log b.log'],
+    'cp': ['sudo -u other cp -p --remove-destination a.log b.log && cp a.log new.txt', 'sudo -u other cp a.log new.txt', 'sudo -u other cp --remove-destination a.log b.log'],
+    'sed': ['sudo -u other sed -i s/nothing/x/ a.log', 'sudo -u other sed -i 1d b.log a.log'],  # the new file belongs to other
+    'mkdir': ['sudo -u other mkdir -p new/sub'],
+}
+KNOWN_OTHERS_DECLINED = {
+    'find': ['sudo -u other find src -fprint new.txt && echo hi > after'],  # a folder that only you may open makes find fail
+    'xz': ['sudo -u other xz -f a.log && echo hi > after'],  # a warning, because the new file can't get the old one's group
+    'cp': ['sudo -u other cp a.log b.log'],
+    'rm': ['sudo -u other rm src/main.c', 'sudo -u other rm -r src'],
+    'mv': ['sudo -u other mv src docs'],
+    'touch': ['sudo -u other touch -t 202001010000 - -c && cp a.log new.txt'],
+}
+KNOWN_SHARED = {'cp': ['sudo -u other cp --preserve=mode a.log b.log || cp a.log new.txt', 'sudo -u other cp a.log b.log && cp a.log new.txt']}  # everybody may write into b.log, but its permissions are its owner's
+KNOWN_SHARED_FOLDER = {'cp': ['sudo -u other cp -rp docs/. src || cp a.log new.txt', 'sudo -u other cp -r docs/. src && cp a.log new.txt']}  # the same with src
+KNOWN_UNSEEN = {  # src can't be opened, but root can: what we don't see is missing from the preview, and it says so
+    'find': ['sudo find . -name "*.log" -delete'],
+    'rm': ['sudo rm -r src', "su -c 'rm -r src a.log'"],
+}
+KNOWN_UNSEEN_DECLINED = {'cp': ['sudo cp -r docs b.log src/inc', 'sudo cp a.log src/inc/new.txt'], 'ln': ['sudo ln -st src/inc a.log'], 'tar': ['sudo tar uf t.tar src', 'sudo tar rf t.tar src/main.c']}  # root adds these, and we can't see what they are
 KNOWN_SETUID = {  # a.log runs with the rights of its owner and group. Linux ends that on a write, even when nothing else changes
     'truncate': [
         "truncate -s '>1' a.log",
@@ -2091,6 +2207,10 @@ KNOWN_CLOSED = {  # And these in a folder where nobody may look inside src: what
     'mv': ['mv src/main.c new'],
     'cp': ['cp src/main.c new'],
     'tee': ['echo hi | tee src/main.c a.log'],
+    'rm': ['rm -d src', 'sudo rm -d src', 'sudo rm -di a.log src'],
+    'rmdir': ['rmdir src', 'sudo rmdir src'],
+    'install': ['sudo install --backup=numbered a.log src'],
+    'find': ['sudo find -name "*.log" -delete && cp b.log new.txt', 'find src -type d -delete', 'sudo find src docs -type d -delete'],
 }
 KNOWN_OPENED = {  # But this opens it, and this is refused
     'chmod': ['chmod -R 700 src', 'chmod -R g=u src || cp a.log new.txt'],
@@ -2101,6 +2221,7 @@ KNOWN_OPENED = {  # But this opens it, and this is refused
 ME = dict(
     LANG='C.UTF-8',
     HOME='/tmp',
+    SHELL='/bin/bash',
     GIT_AUTHOR_NAME='t',
     GIT_AUTHOR_EMAIL='t@t',
     GIT_COMMITTER_NAME='t',
@@ -2112,6 +2233,8 @@ ME = dict(
 
 def examples():  # the ones in the rules. What is outside their folder, or needs sudo, is asked for but not run
     for name, top in TOPS.items():
+        if name in fakes.NAMES and OURS and name not in found:  # this system has no run0
+            continue
         for c, rows in rules.examples(top) if (GIT or name != 'git') and (not A.only or name in A.only.split(',')) and (name not in PACKERS or name in THERE) else []:
             D = f'{TOP}/example-{len(os.listdir(TOP))}'
             os.makedirs(D)
@@ -2123,7 +2246,7 @@ def sh(d, script, *a, answer='', root=False, env={}):  # the "|| exit" matters: 
     c = ['bash', '--norc', '-c', 'cd -- "$1" || exit\nshift\n' + ('ulimit -f 100000\n' if 'tar' in script else '') + script + '\nwait', 'x', d, *a]
     if INSIDE:
         return subprocess.run(
-            [*INSIDE[:2], '-i', *[x for k, v in (ME | env).items() for x in ('-e', f'{k}={v}')], *INSIDE[2:], *(['sudo', '-E'] if root else []), *c],
+            [*INSIDE[:-1], '-i', *[x for k, v in (ME | env).items() for x in ('-e', f'{k}={v}')], INSIDE[-1], *(['sudo', '-E'] if root else []), *c],
             capture_output=True,
             text=True,
             errors='surrogateescape',
@@ -2173,11 +2296,17 @@ def prepare(turn):  # everything random happens here, in order, so that a seed g
                 edits.append((p, R.choice(['1:1', f'1:{GROUP}', f'{USER}:1', '1:100']), R.choice(['', '', '666', '700', '4755', '2777'])))
         if OURS and k != 'mktemp' and R.random() < 0.12:
             edits.append(('root', '', ''))
+    if BEHIND.match(c) and k not in ('git', 'clean'):  # what others may do depends on whose files these are
+        if k not in (*EXACT, *PACKERS):
+            edits = []
+        if R.random() < 0.7:
+            locked = [(p, os.lstat(p).st_mode & 0o7777 | (0o777 if os.path.isdir(p) else 0o666)) for p in [D, *(os.path.join(w, n) for w, ds, fs in os.walk(D) for n in ds + fs)] if not os.path.islink(p)] + locked
+        edits += [(f'{D}/{p}', R.choice(['4321:4321', '4321:100', '0:0']), R.choice(['', '', '600', '640', '755'])) for p in R.sample(F + S + ['src', 'build', 'docs'], R.choice([0, 1, 3])) if os.path.exists(f'{D}/{p}')]
     return k, c, D, edits, locked, ''
 
 
 def known(lines, wanted, shut='', mode=0o555):
-    for k, c in [(k, c) for k in lines for c in lines[k] if (A.removals or k not in KNOWN_REMOVALS) and (GIT or k != 'git') and (not A.only or k in A.only.split(','))]:
+    for k, c in [(k, c) for k in lines for c in lines[k] if (A.removals or k not in KNOWN_REMOVALS and not re.search(r'\brm ', c)) and (OURS or 'sudo ' not in c) and (not A.only or k in A.only.split(',')) and (GIT or k != 'git')]:
         D = f'{TOP}/known-{len(os.listdir(TOP))}'
         tree(D, full=True)
         if k.startswith('tar') or k in ('zip', 'unzip'):
@@ -2187,6 +2316,8 @@ def known(lines, wanted, shut='', mode=0o555):
 
 def one(job):
     k, c, D, edits, locked, wanted = job
+    if A.match:
+        print('  ', D, edits, c)
     example = isinstance(wanted, tuple)
     if example:
         folder, rows, real = wanted
@@ -2231,12 +2362,12 @@ def one(job):
     for p, m in locked:
         if os.path.exists(p):
             os.chmod(p, m)
-    root = k in EXACT and ('root', '', '') in edits
-    for p, who, m in edits if k in EXACT else []:
-        if who:
+    root = ('root', '', '') in edits and not re.search(r'su - |pkexec (?!--keep)|run0 (?!.*(-D|--chdir))', c)  # root may see what these do in another folder, and nothing looks there
+    for p, who, m in [e for e in edits if isinstance(e, tuple)]:
+        if who and os.path.exists(p):  # packing may have taken it away
             subprocess.run([*INSIDE, 'sudo', 'sh', '-c', 'chown "$1" "$2"; [ ! "$3" ] || chmod "$3" "$2"', 'x', who, p, m], check=True)
     env = dict(HOME='/home/you') if example else dict(TMPDIR='./docs') if k == 'mktemp' else {}
-    deep = OURS and not example and (k in EXACT and (root or edits) or k in (*EXACT, *PACKERS) and 'sudo ' in c)
+    deep = OURS and not example and k not in ('git', 'clean') and (k in EXACT and bool(edits) or k in PACKERS and "sudo " in c or bool(BEHIND.match(c)))
 
     def look():
         o = (root_snap if deep else snap)(D)
@@ -2246,7 +2377,7 @@ def one(job):
 
     a = look()
     bare = f'unset {" ".join(V)}\n' if example else ''  # an example knows no names but those that are always there
-    on = f'{bare}enable -f {PLUGIN}/bashowl.so bashowl && bashowl on {PLUGIN}/engine.bash && '
+    on = f'{bare}PATH={TOP}/fakes:$PATH; enable -f {PLUGIN}/bashowl.so bashowl && bashowl on {PLUGIN}/engine.bash && '
     out = sh(D, on + 'BASHOWL_RAW=1 && bashowl explain "$1"', c, root=root, env=env).stdout
     if example:
         shown = sh(D, on + 'bashowl explain "$1"', c, env=env).stdout.splitlines()
@@ -2296,12 +2427,12 @@ def one(job):
             refuse = True
     # without running it: cp -rL link src, for one, makes folders inside each other until the name is too long to read back
     if refuse and wanted != 'right':
-        return k, 'declined', a != b, c, ''
+        return k, 'declined', a != b, c, out.strip().replace('\n', ' | ')
     if refuse or wanted == 'declined':
         return k, 'wrong', a != b, c, f'this should {"not " if refuse else ""}be declined: ' + out.strip()
     first = {x: os.lstat(f'{D}/{x}').st_ino for x in a if os.path.lexists(f'{D}/{x}')}
     times = lambda set_: [tuple(x) for x in json.loads(
-        subprocess.run([*INSIDE[:2], '-i', *INSIDE[2:], 'sudo', '-E'][: 99 if deep else 0] + ['python3', '-c', TIMES, D, set_], input='\0'.join(a), capture_output=True, text=True, errors='surrogateescape', check=True).stdout)]
+        subprocess.run([*INSIDE[:-1], '-i', *INSIDE[-1:], 'sudo', '-E'][: 99 if deep else 0] + ['python3', '-c', TIMES, D, set_], input='\0'.join(a), capture_output=True, text=True, errors='surrogateescape', check=True).stdout)]
     was = dict(zip(a, times('1'))) if k == 'touch' else {}
     when = {x: os.lstat(f'{D}/{x}').st_ctime_ns for x in first}
     top = os.stat(D).st_mode
@@ -2328,13 +2459,17 @@ def one(job):
     for x in [x for x in made if 'XXX' in x]:  # mktemp makes up the letters
         like = re.escape(x[: x.rindex('XXX')].rstrip('X')) + '[0-9A-Za-z]' * (len(x[: x.rindex('XXX') + 3]) - len(x[: x.rindex('XXX')].rstrip('X'))) + re.escape(x[x.rindex('XXX') + 3 :])
         made = made - {x} | {y for y in fresh if re.fullmatch(like, y)}
+    if k in ('chmod', 'chown', 'chgrp') and re.search(' -[a-zA-Z]*L', c):  # the file a link leads to changes, and the preview names it by that link
+        for x in [x for x in chg - diff if x in a and a[x][0] == 'l']:
+            y = os.path.relpath(os.path.realpath(f'{D}/{x}'), os.path.realpath(D))
+            chg = chg - {x} | {y} if y in diff else chg
     if twice:
         return k, 'wrong', a != b, c, f'counted twice: {sorted(twice)}'
     if k == 'zip' and re.search('password verification failed|password: \\s*$', ran.stdout) and 'it will ask' in out:  # it throws away what was typed too early, by chance
         return k, 'asked', a != look(), c, ''
     if bool(asked) != ('it will ask' in out or 'asks first' in out):
         return k, 'wrong', a != b, c, f'it {"asks" if asked else "does not ask"}, the preview says otherwise: {out.strip()!r}'
-    if c.endswith(' > after'):  # written only if the command ended the way the preview expects
+    if c.rstrip("'").endswith(' > after'):  # written only if the command ended the way the preview expects
         if ('after' in made) != ('after' in fresh) and 'only if the part before || fails' not in out:
             return k, 'wrong', a != b, c, f'the part at the end {"ran" if "after" in fresh else "did not run"}, the preview says otherwise: {out.strip()!r} {errors!r}'
         made.discard('after'), fresh.discard('after')
@@ -2360,7 +2495,7 @@ def one(job):
             return k, 'wrong', a != b, c, f'these links lead nowhere: {lost}, the preview says otherwise'
     diff -= {x for x in diff - chg if x in first and any(first[x] == first.get(y) for y in (chg | dele if k == 'shred' else chg))}  # another name of a file that was named
     if k == 'git':
-        good = (gone | fresh | diff) == chg
+        good = (gone | fresh | diff) == chg | made | dele  # a > behind bash -c may make a file
     elif k in EXACT:
         good = not dele and made == fresh and (chg <= diff if '\nmore\n' in '\n' + out else chg == diff)
         for l in out.splitlines():  # also how each one changes
@@ -2383,10 +2518,12 @@ def one(job):
         good = dele == gone and made == fresh and diff <= chg and chg <= diff | written
     elif k.startswith('tar'):  # what it unpacks may be the same as what was there, but then it was still written
         good = dele == gone and made == fresh and diff <= chg and chg <= diff | written
-        folders = sum(a[x][0] == e[x][0] == 'd' and a[x][2] != e[x][2] for x in a if x in e) + (not same)
-        said = re.search(r'sets new permissions on (\d+)', out)
+        folders = sum(a[x][0] == e[x][0] == 'd' and a[x][2:5] != e[x][2:5] for x in a if x in e) + (not same)
+        said = re.search(r'sets new permissions (?:or owners )?on (\d+)', out)
         if good and not re.search('-unlink|-U|[a-zA-Z]U|--keep-newer', c) and folders != int(said[1] if said else 0):
             return k, 'wrong', a != b, c, f'the permissions of {folders} folders changed, the preview says otherwise: {out}'
+    elif '\nmore\n' in '\n' + out and BEHIND.match(c) and len(dele) + len(made) + len(chg) < 5000:  # "at least"
+        good = dele <= gone and made <= fresh and chg <= diff
     else:
         good = dele - made == gone and made - dele == fresh and chg == diff
     return (
@@ -2407,7 +2544,9 @@ def in_time(job):  # a command that never ends must not stop the whole run witho
 
 with concurrent.futures.ThreadPoolExecutor(min(8, (os.cpu_count() or 2) * 2)) as pool:
     jobs = [] if A.made_up else [*known(KNOWN, 'right'), *known(KNOWN_REMOVALS, 'right'), *known(KNOWN_STRAY, 'declined' if VERSION == '9.1' else 'right'), *known(KNOWN_MIXED, 'declined' if VERSION in ('9.3', '9.4') else 'right'), *known(KNOWN_LOCKED, 'right', 'notes.txt'), *known(KNOWN_DECLINED, 'declined'), *known(KNOWN_SHUT, 'declined', 'build'), *known(KNOWN_SETUID, 'right', 'a.log', 0o6755), *known(KNOWN_CLOSED, 'declined', 'src', 0), *known(KNOWN_OPENED, 'right', 'src', 0)]
-    done = list(pool.map(in_time, jobs + [prepare(t) for t in range(A.count)]))
+    if OURS and not A.made_up:
+        jobs += [*known(KNOWN_BEHIND, 'right'), *known(KNOWN_BEHIND_DECLINED, 'declined'), *known(KNOWN_OTHERS, 'right', '.', 0o777), *known(KNOWN_OTHERS_DECLINED, 'declined', '.', 0o777), *known(KNOWN_UNSEEN, 'right', 'src', 0), *known(KNOWN_UNSEEN_DECLINED, 'declined', 'src', 0), *known(KNOWN_SHARED, 'right', 'b.log', 0o666), *known(KNOWN_SHARED_FOLDER, 'right', 'src', 0o777)]
+    done = list(pool.map(in_time, jobs + [j for j in [prepare(t) for t in range(A.count)] if A.match in j[1]]))
     shown = list(pool.map(in_time, examples() if A.removals and not A.made_up else []))
 per = collections.defaultdict(collections.Counter)
 for k, result, *_ in done:
@@ -2421,9 +2560,14 @@ print(
 if shown:
     n = collections.Counter(r for _, r, *_ in shown)
     print(f"{A.image}, examples in src/rules/: {len(shown) - n['wrong']} of {len(shown)} show what their file says, {n['right']} of them were run and did it")
+for _, r, _, c, why in done if A.declined else []:
+    if r == 'declined':
+        print('  DECLINED', c, '|', why)
+for c in (calls := fakes.called(TOP)):
+    print('  THE PREVIEW RAN', c)
 for c in touched:
     print('  PREVIEW CHANGED FILES:', c)
 for _, r, _, c, why in [d for d in done + shown if d[1] == 'wrong'][: A.show]:
     print('  WRONG', c, '|', why)
 print('scratch folders:', TOP)
-sys.exit(bool(total['wrong'] or touched or any(r == 'wrong' for _, r, *_ in shown)))
+sys.exit(bool(total['wrong'] or touched or calls or any(r == 'wrong' for _, r, *_ in shown)))

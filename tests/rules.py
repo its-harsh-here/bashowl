@@ -10,6 +10,8 @@ sample folder. tests/truth.py --removals runs the examples for real, and tools/l
 
 import concurrent.futures, os, re, shutil, subprocess, sys, tempfile
 
+import fakes
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RULES = ROOT + '/src/rules'
 ASK = 'enable -f "$0/bashowl.so" bashowl && bashowl on "$0/engine.bash" || exit; for _line; do bashowl explain "$_line"; echo ==; done'
@@ -61,6 +63,7 @@ def check(name, src):
     bad += [f'the line "{k}:" is missing' for k in (name, 'kind', 'options', 'declined', 'folder', 'examples') if not top.get(k)]
     if bad:
         return 0, 0, bad
+    bad += [f'{w} asks only about the person at the keyboard. Behind sudo -u NAME somebody else runs the command: use _owl_may, _owl_owns or me' for w in re.findall(r'(?m)^[^#\n]*?(-[wO] (?=["$])|\$EUID|\(\( ?!? ?EUID)', open(f'{src}/rules/{name}.bash').read()) if name != 'sudo']
     shows = examples(top)
     first = shows[0][0]
 
@@ -72,7 +75,7 @@ def check(name, src):
     options = [(o, good) for key, good in (('options', True), ('declined', False)) for o in top[key].split(', ') if o != 'none']
     lines = [c for c, _ in shows] + [line(o) for o, _ in options]
     folder = tempfile.mkdtemp(prefix='bashowl-rule-')
-    env = dict(PATH=os.environ['PATH'], LANG='C.UTF-8', HOME='/home/you')
+    env = dict(PATH=src + '/fakes:' + os.environ['PATH'], LANG='C.UTF-8', HOME='/home/you', SHELL='/bin/bash')
     subprocess.run(['bash', '-ec', top['folder']], cwd=folder, env=env, check=True)
     run = subprocess.run(['bash', '--norc', '-c', ASK, src, *lines], cwd=folder, env=env, capture_output=True, text=True)
     subprocess.run(['chmod', '-R', 'u+rwx', folder])  # an example may need a folder that is closed
@@ -95,6 +98,7 @@ if __name__ == '__main__':
         for f in ('src/bashowl.so', 'src/engine.bash', 'src/commands.txt'):
             shutil.copy(f'{ROOT}/{f}', src)
         shutil.copytree(RULES, src + '/rules')
+        fakes.make(src)
         if not os.getuid():  # root never meets a permission problem, so go on as "nobody", as tests/truth.py does
             subprocess.run(['chown', '-R', '65534:65534', src], check=True)
             os.chdir(src)
@@ -103,7 +107,8 @@ if __name__ == '__main__':
             os.setuid(65534)
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
             done = dict(zip(asked, pool.map(lambda n: check(n, src), asked)))
-    wrong = [f'  WRONG {n}: {b}' for n, (*_, bad) in done.items() for b in bad]
+        called = fakes.called(src)
+    wrong = [f'  WRONG {n}: {b}' for n, (*_, bad) in done.items() for b in bad] + [f'  WRONG: a preview really called {c}' for c in called]
     shown, tried = (sum(d[i] for d in done.values()) for i in (0, 1))
     print(f'{len(asked)} rules with {shown} examples and {tried} options, {len(wrong)} not as their file says', *wrong, sep='\n')
     sys.exit(bool(wrong))
