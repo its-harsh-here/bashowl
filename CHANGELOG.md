@@ -31,10 +31,20 @@ New:
 - `rm d/*` in a folder with 100,000 files took over 5 seconds and showed nothing. Now it takes about 0.2: it looks at the first names and
   says "at least". `mv`, `cp`, `install`, `ln`, `rmdir`, `unlink` and `shred` say "no preview" when there are more than 1,500 names.
 
+Behind `sudo` and its relatives:
+
+- `sudo`, `doas`, `su -c`, `runuser`, `pkexec` and `run0` are looked through: the command behind them is previewed with the rights it would have,
+  also for `sudo -u NAME`, `sudo -s` and `sudo -i`. Until now only `sudo` and `doas` without options were.
+- `bash -c '...'`, `sh -c '...'` and `dash -c '...'` are looked into, also behind `sudo`. The preview knows that such a shell doesn't get your variables,
+  aliases and functions.
+- `pkexec`, `su -` and `sudo -i` start in another folder, and the preview says in which one.
+- When `sudo` can see more than you, as in a folder you may not open, the preview says "at least", or "no preview" and why.
+- `sudo mv a.log /root/` and `sudo cp a.log /root` showed what they do as if nothing could be in the way there. Now they say that you may not look inside /root.
+
 Silence now means that nothing changes:
 
 - A command without a preview shows one dim line: "no preview for apt yet", or "bashowl doesn't know aws, so it can't say what this does".
-- A command that runs other code says what would run, as in `./install.sh`, `bash -c '...'`, `curl ... | bash`, `ssh` and `xargs`. So do
+- A command that runs other code says what would run, as in `./install.sh`, `curl ... | bash`, `ssh` and `xargs`. So do
   your own functions, and `$(...)` in a harmless command.
 - Uses that only read stay silent, among them `date`, `sort a.txt`, `git status`, `systemctl status` and `apt list`.
 - `git` shows a line for every command that isn't previewed, such as `git push` and `git stash`.

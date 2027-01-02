@@ -178,3 +178,15 @@ One line for each choice, newest last.
 - `tar` gets no preview with `-i` and `--delete`, because tar 1.35 stops there with an error, nor with `-O` and `--one-top-level`, because Ubuntu's and Fedora's tar still make the folder.
 - Runs on GitHub with tens of thousands of made-up `tar` commands found 17 wrong previews that 1,000 on each system had missed. A rule with many options needs them too.
 - `tar --remove-files` with a folder that can't go, and names after it, gets no preview once the archive passes 10 KB: tar then forgets to delete some of those names.
+- A wrapper such as `sudo` is a rule like any other, in a file of its own. What they share is in src/rules/sudo.bash, and what looks into code is in src/rules/bash.bash, so a line without them doesn't pay for them.
+- `sudo`, `doas`, `su`, `pkexec` and `run0` are assumed to say yes. Whether you may use them stands in files that only root can read.
+- What another user may do is worked out from the owner, the group and the mode of every folder on the way, in the plugin. Where a file has an access list (ACL), the answer is "no preview".
+- Users and groups come from /etc/passwd and /etc/group. Anything else, such as a company's directory, would need the network.
+- A wildcard behind `sudo -u NAME` or in `sudo bash -c '...'` is read by whoever it belongs to. Where that user sees other names than you do, there is no preview.
+- The umask behind `sudo` is yours with 022 added, and behind `run0` 022. For another user, and behind the others when yours isn't 022, systems differ, so a command that depends on it is declined.
+- `bash -c '...'` is looked into in a copy of the copy, because that shell has neither your variables nor your options, and may change its folder.
+- A variable in `sudo bash -c '...'` that you have set gets "no preview": whether `sudo` passes it on depends on its settings. One that isn't set is empty there as well.
+- `sh -c '...'` is looked into only when nothing in it means something else in bash, because sh is dash on Debian.
+- `git`, `pkill` and `killall` behind `sudo -u NAME` are declined: git reads that user's settings, and the other two see other programs.
+- `run0` is tested in containers with systemd of their own, because it asks systemd to start the command. Debian 12 and Ubuntu don't have it.
+- A test puts a stand-in for `sudo` and each of its relatives first in `PATH`. Each writes down its calls, and one call fails the test.

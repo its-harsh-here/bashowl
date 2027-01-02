@@ -56,7 +56,7 @@ read only when somebody types that command. Here is how `tee` was added:
    The examples are tests. `make check` asks for a preview of each, in a fresh sample folder and as an ordinary user, and fails when a row
    differs. Only the order of the names in a row may, because the disk decides it. Then it puts every option into the first example and looks whether the
    file is right about it. `python3 tests/rules.py tee` does all this for one command, in a second.
-   `make check-debian` also runs the examples of kind 1 for real, in a container, and compares. It doesn't run those with `sudo`, `~`, `..`, a `$name` or a
+   `make check-debian` also runs the examples of kind 1 for real, in a container, and compares. It doesn't run those with `sudo` or its relatives, `~`, `..`, a `$name` or a
    path that starts with `/`, or those that make something in /tmp. Make sure something really changes: a file that is replaced by the same text counts as not changed.
 
 2. **Write the function** `_owl_tee` below that. In its name, `_` stands for everything that isn't a letter or digit: `_owl_apt_get`. It gets the words after the command name, and it fills lists:
@@ -82,6 +82,10 @@ read only when somebody types that command. Here is how `tee` was added:
 
    Permissions are checked for you afterwards, in `_owl_allowed` in `src/engine.bash`. If your command puts a new file in the place of an
    old one, as `mv` does, instead of writing into it, set `needs=folder`, or `swap[path]=1` for just that file, and if only the owner of a file may do it, as with `shred`, `needs=owner`. When your function has checked by itself that every file in `chg` may be changed, as `chmod` does, set `needs=checked`. For more, add a function `_owl_tee_allowed`; `rm` has one.
+
+   Ask about rights with `_owl_may w "$file"` (also `r` and `x`) and about the owner with `_owl_owns "$file"`, and not with `[[ -w $file ]]` or `[[ -O $file ]]`:
+   those ask about the person at the keyboard, and behind `sudo -u NAME` somebody else runs the command. `me` is that user's number, 0 for root.
+   When a new file's permissions matter, `_owl_umask` fills `mask`. `tests/rules.py` fails when a rule forgets this.
 
    When the command does something you can't preview, call `_owl_blind "no preview for tee with that yet"`. Returning without a word says
    "this changes nothing", so do that only when it is true.
@@ -120,6 +124,10 @@ from Debian, so it takes a minute or two. `bashowl-test:12` and `bashowl-test:te
 do `bashowl-test:ubuntu-22.04`, `bashowl-test:ubuntu-24.04` and `bashowl-test:fedora`. `make check-others` runs those three. The tests need `git` on your computer too.
 
 The container has no network and sees nothing of your computer except one new folder.
+
+The random tests put `sudo`, `sudo -u NAME`, `doas`, `su -c`, `pkexec` or `bash -c` before every fourth command. `--wrapped` does it with every one, and
+`make -j2 -O check-sudo` runs that on all six systems, and `run0` on the three that have it, in images with systemd. Your rule needs nothing for this. In all these tests, a
+stand-in for `sudo` and each of its relatives writes down whether a preview called it, and that must never happen.
 
 If you change how rows are drawn or when they appear, type into a real terminal too: `make -j9 -O check-typing` does that in all six
 systems, in about six minutes.

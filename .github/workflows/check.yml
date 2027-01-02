@@ -58,6 +58,12 @@ jobs:
       - run: make
       - name: Previews, also of commands that delete files
         run: python3 tests/truth.py 1000 --image bashowl-test:$IMAGE --removals | tee -a numbers
+      - name: Behind run0, in a container with systemd
+        if: ${{ !cancelled() && contains(fromJSON('["13", "testing", "fedora"]'), matrix.image) }}
+        run: make sudo.$IMAGE-run0 | tee -a numbers
+      - name: Behind sudo, doas, su, pkexec and bash -c
+        if: ${{ !cancelled() }}
+        run: make sudo.$IMAGE | tee -a numbers
       - name: Empty variables and rm
         if: ${{ !cancelled() }}
         run: python3 tests/empty.py bashowl-test:$IMAGE | tee -a numbers

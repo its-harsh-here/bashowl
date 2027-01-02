@@ -134,11 +134,11 @@ For each box, the check is the list "When a command is finished" in CONTRIBUTING
 says "yes" for them.
 
 - [ ] `rm`, `rmdir`, `unlink`, `shred`, `mv`, `cp`, `install`, `ln` with all options, among them `cp -u -b --parents`, `mv -u -b` and `ln -sf`.
-  All options are done and compared with real runs. Open: behind every `sudo` option and in root's shell, which need the first boxes of 0.6.
+  All options are done and compared with real runs. They also work behind `sudo` and its relatives. Open: root's shell, the third box of 0.6.
 - [ ] `chmod`, `chown`, `chgrp`, `touch`, `mkdir`, `mktemp`, `mkfifo`, `mknod`, `truncate`. They have previews, and the random tests also
-  run them with `sudo` and as root. What is missing is the sudo box in 0.6: behind `sudo -u NAME` they say "no preview".
+  run them with `sudo`, as another user and as root. What is missing is root's shell, the third box of 0.6.
 - [ ] `tar`: unpacking with `--strip-components` and only some files, and making or adding to an archive. All of it has a preview or a reason
-  why not. What is missing is the sudo box in 0.6, as above.
+  why not. What is missing is root's shell, as above.
 - [ ] `rsync`, with `--delete`, and `patch`.
 - [ ] `find -delete` and `-fprint`, and `sed` with all options, among them `sed -f -z`. All options have a preview or a reason why not.
   What is missing is the sudo box in 0.6, as above, and `find -exec`, which is a box in 0.5.
@@ -155,6 +155,7 @@ says "yes" for them.
 - [ ] Nothing the person types is ever run to find out.
   Check: a test puts a command that would leave a file behind into every place above, and no file appears.
 - [ ] `bash -c '...'`, `xargs rm` and `find -exec rm` are looked into, and the command inside is previewed.
+  `bash -c` is done, with the sudo box of 0.6.
   Check: the random tests wrap every command they know in each of these, without one wrong preview.
 - [ ] In `mkdir new && mv a new`, the second part knows what the first would have done.
   Check: the random tests chain two to four commands that depend on each other, 1,000 on each system, without one wrong preview.
@@ -168,10 +169,11 @@ Commands here run for real only inside a throwaway container or virtual machine.
 tool's own simulation or with recorded output, and the pull request says which. Unless a box names its own check, it is the list
 "When a command is finished" in CONTRIBUTING.md.
 
-- [ ] `sudo`, `doas`, `su -c`, `pkexec` and `run0` are wrappers. The command behind them is previewed with the rights it would have,
+- [x] `sudo`, `doas`, `su -c`, `pkexec` and `run0` are wrappers. The command behind them is previewed with the rights it would have,
   including `sudo -u NAME` and `sudo bash -c '...'`.
-  Check: the random tests put each wrapper before every command they know, in the image that has sudo.
-- [ ] bashowl never runs sudo, not even `sudo -n`, and never asks for a password. When it can't see everything it says "at least".
+  Check: the random tests put each wrapper before every command they know, in the image that has sudo. `make check-sudo` does that. `run0`
+  needs systemd, so it has images of its own.
+- [x] bashowl never runs sudo, not even `sudo -n`, and never asks for a password. When it can't see everything it says "at least".
   Check: a fake `sudo` that writes down every call stays empty through all tests, and a preview of a folder the person may not open says "at least".
 - [ ] It can stay on in root's shell.
   Check: all tests pass as root too, inside a container.

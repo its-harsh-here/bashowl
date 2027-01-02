@@ -12,6 +12,7 @@ and when a command is finished, and docs/decisions.md the choices already made.
 - Quick check, about 15 seconds: `make check`
 - All checks in Debian containers, with commands that delete files: `make check-debian` (needs podman or docker)
 - The same on Ubuntu 22.04, Ubuntu 24.04 and Fedora: `make check-others`
+- Behind sudo, doas, su, pkexec, run0 and `bash -c`, on every system: `make -j2 -O check-sudo` (needs podman or docker)
 - Typing in a real terminal: `python3 tests/live.py`, `python3 tests/setups.py`, `python3 tests/mirror.py 900 1` (need pyte: `sudo apt install python3-pyte`)
 - The same three inside containers of all six systems, 6 minutes: `make -j9 -O check-typing` (needs podman or docker, but not pyte)
 - Next to bash-completion, fzf, starship, bash-preexec and ble.sh, in the same containers, 5 minutes: `make -j2 -O check-beside`. With random keys:
@@ -73,6 +74,8 @@ and when a command is finished, and docs/decisions.md the choices already made.
 - A resized window: hand drawing back to readline for that moment, or it prints the line twice.
 - A long line can wrap onto our rows. readline doesn't know they are there, so we clear them.
 - `<( ... )` is read again when it runs, so an alias such as `find=fd` leaks in unless aliases are off in the copy.
+- `[[ -w $file ]]` asks about the person at the keyboard. Behind `sudo -u NAME` that is the wrong one: use `_owl_may`, and `_owl_owns` for `-O`.
+- A bash array is slow when it is read back and forth: `r[i+1]` in the condition of a loop over `r[k]` made 5,000 names take a tenth of a second.
 - Names inside the engine can hide the user's own. Declare every one `local`, and expand words only with `bashowl expand`, which uses the user's names.
 - bash collects every finished child by itself. When we wait for one, block SIGCHLD first, or on a busy computer bash is sometimes quicker and we report a failure that never happened.
 - A key such as Alt-C can run a command (`bind -x`), which prints from the line on. Our rows must be gone by then, or the end of a row stays behind the command and reads as part of it. Such a key arrives as several bytes, and only `rl_readline_state` tells that we are inside one.
