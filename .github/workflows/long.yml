@@ -1,0 +1,33 @@
+name: long
+on:
+  push:
+    branches: [try-tar-checks]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  system:
+    name: ${{ matrix.image }} ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['12', '13', testing, ubuntu-22.04, ubuntu-24.04, fedora, 13-run0, testing-run0, fedora-run0]
+        what: [new, all]
+        include: [{image: '13', what: old}, {image: 13-run0, what: old-seed}, {image: 13-run0, what: new-seed}]
+    steps:
+      - uses: actions/checkout@v7
+      - run: make
+      - run: |
+          i="--image bashowl-test:${{ matrix.image }} --removals --show 60"
+          case ${{ matrix.what }} in old*) cp tests/old-tar.bash src/rules/tar.bash ;; esac
+          rm tests/old-tar.bash
+          case ${{ matrix.what }} in
+            old) python3 tests/truth.py 1 $i --only tar ;;
+            *-seed) python3 tests/truth.py 1000 $i --made-up --wrapped --seed 573438 ;;
+            all) for n in 1 2 3; do python3 tests/truth.py 1000 $i --made-up --wrapped || bad=1; done; case ${{ matrix.image }} in *run0) ;; *) python3 tests/truth.py 1000 $i --made-up --root || bad=1; python3 tests/truth.py 1000 $i --made-up || bad=1 ;; esac; exit ${bad:-0} ;;
+            new) for n in 1 2 3; do python3 tests/truth.py 1000 $i --made-up --wrapped --only tar || bad=1; done; exit ${bad:-0} ;;
+          esac
