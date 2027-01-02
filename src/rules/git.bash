@@ -45,6 +45,7 @@ _owl_git() {
   local plain=() unsure=; _owl_plainly "$@" || return; last=unknown
   if [[ $1 != clean ]] && _owl_reads; then return; fi
   local g=(git -c core.fsmonitor=false -c core.pager=cat -c core.quotepath=false) sub=$1 a b p k=(); shift
+  (( me == EUID )) || [[ $outside$behind == sudosudo && ! $as && ! $inner ]] || { why="git may refuse a folder that belongs to someone else"; return; }
   last=unknown needs=folder unnamed=1                                # git decides by itself which files it changes
   [[ $sub == @(clean|reset|checkout|restore|branch) ]] || { _owl_git_blind "$@"; return; }
   _owl_words "$@" || return; local -x GIT_OPTIONAL_LOCKS=0 LC_ALL=C      # C: git's messages are translated otherwise

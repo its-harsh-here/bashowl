@@ -45,7 +45,9 @@ with `make deb`, which needs `debhelper`. `bashowl off` turns it off in one term
 | `gzip`, `bzip2`, `xz`, `zstd` and `gunzip`, `unxz` and the rest | which files go, which new ones take their place, and which are skipped |
 | `git reset --hard`, `git checkout --`, `git restore`, `git branch -D` | the edits or commits that would be lost |
 | `kill`, `pkill`, `killall` | which programs would stop |
-| `./install.sh`, `bash -c '...'`, `curl ... \| bash`, `ssh` | what would run, and that nobody can know in advance what it does |
+| `sudo`, `doas`, `su -c`, `pkexec`, `run0` before any of these, also `sudo -u NAME` | the same, with the rights that user has |
+| `bash -c '...'`, also as in `sudo bash -c '...'` | what the code in it would do |
+| `./install.sh`, `curl ... \| bash`, `ssh` | what would run, and that nobody can know in advance what it does |
 | anything else that may change something | that there is no preview for it yet |
 
 When it shows nothing, the command changes nothing, as with `ls`, `cat`, `date` or `git status`.
@@ -53,7 +55,7 @@ When it shows nothing, the command changes nothing, as with `ls`, `cat`, `date` 
 <!-- made by make lists: numbers -->
 
 Our list has 840 commands: all that a standard Debian 13 installs, and 40 more. 368 of them change nothing,
-so showing nothing is right. Of the other 472, none are complete, 46 are previewed but not with every option, and for 426
+so showing nothing is right. Of the other 472, 2 are complete, 51 are previewed but not with every option, and for 419
 one line says that there is no preview yet. [docs/coverage.md](docs/coverage.md) has them all.
 
 <!-- end -->
@@ -66,7 +68,8 @@ that `sudo echo hi > file` does not do what it seems to.
 ## Two rules
 
 1. **It never runs what you are typing.** It works on a copy of your shell and only reads. Anything that could run code, such as
-   `$(...)`, is left alone.
+   `$(...)`, is left alone. It never runs `sudo` and never asks for a password. What `sudo` would do in a folder you may not open, it can't
+   see, so it says "at least" or "no preview".
 2. **When it isn't sure, it says "no preview" and why.** A wrong preview is worse than none.
 
 ## How it is tested
@@ -97,7 +100,9 @@ keys next to a plain bash, the tools named above, empty variables with `rm`, wha
 
 - Most commands have no preview yet. For those, such as `sudo apt remove`, one dim line says so.
 - It goes by the name of a command, and can't notice when a program of your own has the name of a harmless one, such as `ls`.
-- Code inside another command, as in `bash -c 'rm x'`, `xargs rm` and `$(rm x)`, is named but not looked into yet.
+- Code inside another command, as in `xargs rm` and `$(rm x)`, is named but not looked into yet. With `bash -c`, that goes for code that
+  sets variables and uses them, and for options other than `-x`.
+- Some options of `sudo`, `su` and `run0` are not covered yet, such as `sudo -g` and `su -m`, and the preview says so.
 - There may be wrong previews nobody has found yet. [docs/coverage.md](docs/coverage.md) lists the ones we know of, and every
   command with what works.
 - Not covered yet: loops, `if`, brackets, several lines at once, and some options, such as `cp --reflink` and `truncate -o`.

@@ -48,7 +48,7 @@
 _owl_install() {
   _owl_load mv && _owl_getopt 'b/backup:: c/ C/compare /debug d/directory D/ g:/group: m:/mode: o:/owner: p/preserve-timestamps /preserve-context s/strip
     /strip-program: S:/suffix: t:/target-directory: T/no-target-directory v/verbose Z/context::' "$@" || return
-  local lead= compare= copy_contents= folders= cut= f v perm mode=755 group= owner= x other= verb=install
+  local lead= compare= copy_contents= folders= cut= f v perm mode=755 group= owner= groups x other= verb=install
   for f in "${flags[@]}"; do
     v=${f#*=}
     case $f in
@@ -63,10 +63,10 @@ _owl_install() {
   elif [[ $mode =~ ^[ugoa]*([-+=]([rwxXst]*|[ugo]))+(,[ugoa]*([-+=]([rwxXst]*|[ugo]))+)*$ ]]; then mode=
   else _owl_fails "$mode is not a mode, so install will refuse"; return; fi
   if [[ $owner && $owner != *[!0-9]* ]]; then x=$owner; elif [[ $owner ]]; then x=$(id -u -- "$owner" 2>/dev/null) || { _owl_fails "there is no user $owner"; return; }; fi
-  [[ $owner && $x != "$EUID" ]] && other=$owner
+  [[ $owner && $x != "$me" ]] && other=$owner
   perm=$mode                                                             # _owl_place has a mode of its own
   if [[ $group && $group != *[!0-9]* ]]; then x=$group; elif [[ $group ]]; then x=$(getent group "$group" 2>/dev/null) || { _owl_fails "there is no group $group"; return; }; x=${x#*:*:} x=${x%%:*}; fi
-  [[ $group && " $(id -G) " != *" $x "* ]] && other=$group
+  _owl_groups; [[ $group && $groups != *" $x "* ]] && other=$group
   if [[ $folders ]]; then
     [[ $cut ]] && { _owl_fails "-d and -s do not go together"; return; }
     _owl_has '' target-directory && { _owl_fails "-d and -t do not go together"; return; }
@@ -82,14 +82,14 @@ _owl_install() {
     command -v strip >/dev/null || { why="-s needs strip, which is not installed"; return; }
   fi
   _owl_place install; [[ $why || ! $mode ]] || (( 8#$mode & 06000 )) || _owl_loses_rights
-  [[ $other && ! $root && ! $why ]] && (( EUID && ${#over[@]} + ${#make[@]} > n[1] + n[2] )) && _owl_fails "only root may give files to $other, so install ends with an error"
+  [[ $other && ! $why ]] && (( me && ${#over[@]} + ${#make[@]} > n[1] + n[2] )) && _owl_fails "only root may give files to $other, so install ends with an error"
 }
 _owl_install_folders() {
   local p d f x i have want real closes=; local -A built=() shut=()
   _owl_has '' no-target-directory && (( ${#args[@]} > 2 )) && { _owl_fails "install -T takes two names"; return; }
   needs=owner; (( ${#args[@]} )) || { last=fail; return; }
-  [[ $other && ! $root ]] && (( EUID )) && { why="only root may give folders to $other"; return; }
-  [[ $root ]] || (( ! EUID )) || { if [[ $mode ]]; then (( (8#$mode & 0300) == 0300 )); else [[ ,${flags[*]##*--mode=} =~ ,[ua]+[=+][rsX]*w[rsX]*x ]]; fi || closes=1; }
+  [[ $other ]] && (( me )) && { why="only root may give folders to $other"; return; }
+  (( ! me )) || { if [[ $mode ]]; then (( (8#$mode & 0300) == 0300 )); else [[ ,${flags[*]##*--mode=} =~ ,[ua]+[=+][rsX]*w[rsX]*x ]]; fi || closes=1; }
   for p in "${args[@]}"; do
     d=${p%"${p##*[!/]}"}; d=${d:-${p:0:1}}
     [[ $d ]] || { _owl_missing "$p"; continue; }
@@ -119,7 +119,7 @@ _owl_identical() { # source target : does install -C leave it alone?
   [[ ${a%% *} == "$(stat -L -c %s -- "$1")" ]] || return
   [[ $perm ]] || { why="-C with a mode in letters is not covered yet"; return 1; }
   [[ $owner$group ]] && { why="-C with -o or -g is not covered yet"; return 1; }
-  [[ $root ]] && { why="-C with sudo is not covered yet"; return 1; }
+  [[ $root || $as ]] && { why="-C with ${behind:-sudo} is not covered yet"; return 1; }
   printf -v p %o $(( 8#$perm ))
   [[ ${a#* } == "$p $UID $(id -rg)" && ${#p} -le 3 && $(stat -L -c %a -- "$1") != ???? ]] || return
   [[ -r $1 && -r $2 ]] || return

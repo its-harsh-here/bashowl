@@ -65,7 +65,7 @@ _owl_mktemp() { # the letters that take the place of the last Xs are random, so 
     [[ $t != /* ]] || { _owl_fails "with a folder for it, the name may not start with /"; return; }
     d=${val[p]:-$tmp}
   else d=; fi
-  [[ $sudo && $set && $opts == *[pt]* && ( $opts == *t* || ! ${val[p]} ) ]] && { why="sudo may leave TMPDIR out"; return; }
+  [[ $scrub && $set && $opts == *[pt]* && ( $opts == *t* || ! ${val[p]} ) ]] && { why="$scrub may leave TMPDIR out"; return; }
   [[ $d ]] && t=${d%/}/$t
   [[ $opts == *u* ]] && return                                             # only prints a name
   f=$t$suffix

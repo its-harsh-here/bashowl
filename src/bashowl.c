@@ -29,6 +29,8 @@
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/xattr.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -59,6 +61,8 @@ extern void *shell_variables, *global_variables, *find_variable(const char *), *
 extern int variable_context;
 extern char *get_string_value(const char *);
 extern int legal_number(const char *, intmax_t *);
+extern char ***all_shell_variables(void), ***all_exported_variables(void);   /* each of them starts with its name */
+extern int unbind_variable(const char *);
 extern WORD_DESC *make_word(const char *);
 extern WORD_LIST *make_word_list(WORD_DESC *, WORD_LIST *), *expand_words(WORD_LIST *);
 
@@ -267,18 +271,80 @@ static int join(char **t, long i, const char *line, void *words, long at) {
   return 1;
 }
 
+/* Splits a line into words the way bash does, into the array. Returns 0 when it is more than one line. */
+static int split(const char *line, void *words) {
+  char **t = history_tokenize(line); const char *c; long i, at = 0, lines = 0;
+  for (i = 0; t && t[i]; i++) if (strcmp(t[i], ")") || !i || !join(t, i, line, words, at)) bind_array_element(words, at++, t[i], 0);
+  for (c = line + strspn(line, " \t\n"); *c; c++) if (*c == '\n' && c[strspn(c, " \t\n")]) lines++;
+  for (i = 0; t && t[i]; i++) for (c = t[i]; *c; c++) if (*c == '\n') lines--;
+  return lines <= 0;                                /* history_tokenize drops the line breaks between words */
+}
+
+/* For code that another shell runs: forgets the variables of this one that are not exported, or all of them. Only in a copy. */
+static int forget(int all) {
+  static const char *const keep[] = { "BASH", "OWL_", "EUID", "UID", "PPID", "PWD", "PATH", "IFS", "SHELLOPTS", NULL };
+  int depth = variable_context, i, j; void *scope = shell_variables; char ***v, ***x;
+  shell_variables = global_variables; variable_context = 0; strict = 0;
+  v = all_shell_variables(); x = all ? NULL : all_exported_variables();
+  for (i = 0; v && v[i]; i++) {
+    for (j = 0; keep[j] && strncmp(*v[i], keep[j], strlen(keep[j])); j++) ;
+    if (keep[j]) continue;
+    for (j = 0; x && x[j] && strcmp(*v[i], *x[j]); j++) ;
+    if (!x || !x[j]) unbind_variable(*v[i]);
+  }
+  bind_variable("IFS", " \t\n", 0);
+  shell_variables = scope; variable_context = depth; setifs(find_variable("IFS"));
+  return 0;
+}
+
+static unsigned long number(const char **s) { unsigned long n = 0; for (; **s >= '0' && **s <= '9'; ++*s) n = n * 10 + **s - '0'; return n; }   /* no strtoul, for the same reason as no sscanf */
+
+static int member(const char *groups, gid_t g) {
+  for (; *groups; groups += strspn(groups, " ")) { if (strspn(groups, "0123456789") == 0) break; if (number(&groups) == g) return 1; }
+  return 0;
+}
+
+/* May a user with these groups do all of this with a file: r, w, x, or o for owning it? For a command that runs as somebody else, as
+ * with sudo -u. It goes along the path like Linux does, because a folder on the way may be closed. 0 yes, 1 no, 2 nobody can tell. */
+static int may(const char *want, uid_t uid, const char *groups, const char *path) {
+  char cur[PATH_MAX] = "", rest[PATH_MAX], next[PATH_MAX], to[PATH_MAX]; const char *need; struct stat st; struct statvfs fs; int links = 0, bits, last;
+  size_t n; ssize_t len;
+  if (!*path || strlen(path) >= PATH_MAX) return 2;
+  strcpy(rest, path);
+  for (;;) {
+    if (*rest == '/') { strcpy(cur, "/"); memmove(rest, rest + strspn(rest, "/"), strlen(rest + strspn(rest, "/")) + 1); }
+    last = !*rest; need = last ? want : "x";
+    if (stat(*cur ? cur : ".", &st)) return errno == ENOENT || errno == ENOTDIR ? 1 : 2;
+    if (strchr(need, 'o') && st.st_uid != uid) return 1;
+    bits = (strchr(need, 'r') ? 4 : 0) | (strchr(need, 'w') ? 2 : 0) | (strchr(need, 'x') ? 1 : 0);
+    if (uid && bits) {
+      if (st.st_uid == uid) { if (bits & ~(st.st_mode >> 6)) return 1; }
+      else if (getxattr(*cur ? cur : ".", "system.posix_acl_access", NULL, 0) > 0) return 2;    /* more rules than the usual nine letters */
+      else if (bits & ~(st.st_mode >> (member(groups, st.st_gid) ? 3 : 0))) return 1;
+    }
+    if (last) return bits & 2 && !statvfs(*cur ? cur : ".", &fs) && fs.f_flag & ST_RDONLY;
+    n = strcspn(rest, "/");
+    len = snprintf(next, sizeof next, "%s%s%.*s", cur, *cur && cur[strlen(cur) - 1] != '/' ? "/" : "", (int)n, rest);
+    if (len < 0 || (size_t)len >= sizeof next) return 2;
+    memmove(rest, rest + n + strspn(rest + n, "/"), strlen(rest + n + strspn(rest + n, "/")) + 1);
+    if (lstat(next, &st)) return errno == ENOENT || errno == ENOTDIR ? 1 : 2;
+    if (!S_ISLNK(st.st_mode)) { strcpy(cur, next); continue; }
+    if (++links > 40 || (len = readlink(next, to, sizeof to - 1)) <= 0 || len + strlen(rest) + 2 > sizeof to) return 2;
+    to[len] = 0; if (*rest) { strcat(to, "/"); strcat(to, rest); }
+    strcpy(rest, to);                               /* goes on from the folder the link is in, or from / */
+  }
+}
+
+static int may_as(const char *want, const char *uid, const char *groups, const char *path) { return may(want, number(&uid), groups, path); }
+
 /* Runs in the copy. The copy must never run the user's traps, or trip over options such as "set -e". */
 static int run_engine(const char *line) {
-  static const char off[] = "euxv"; char **t = history_tokenize(line); const char *c; long i, at = 0, lines = 0;
+  static const char off[] = "euxv"; long i;
   function_trace_mode = error_trace_mode = 0;       /* so that the next line drops every trap */
   restore_original_signals(); without_job_control(); subshell_environment = 0x8;
   strict = unbound_vars_is_error; expand_aliases = 0;   /* aliases in the line are already resolved; ours must not change */
   for (i = 0; off[i]; i++) change_flag(off[i], '+');
-  void *words = make_new_array_variable(copy("OWL_TOK"));
-  for (i = 0; t && t[i]; i++) if (strcmp(t[i], ")") || !i || !join(t, i, line, words, at)) bind_array_element(words, at++, t[i], 0);
-  for (c = line + strspn(line, " \t\n"); *c; c++) if (*c == '\n' && c[strspn(c, " \t\n")]) lines++;
-  for (i = 0; t && t[i]; i++) for (c = t[i]; *c; c++) if (*c == '\n') lines--;
-  if (lines > 0) return decline("more than one line is not covered yet");   /* history_tokenize drops the line breaks between words */
+  if (!split(line, make_new_array_variable(copy("OWL_TOK")))) return decline("more than one line is not covered yet");
   if (place_keywords_in_env) return decline("set -k is on");   /* it takes x=y away from the command, wherever it stands */
   if (!engine) return decline("bashowl has not been switched on here");
   if (outdated()) return decline("bashowl was updated or removed, so open a new terminal");
@@ -507,7 +573,11 @@ static int say(WORD_LIST *args) {
   if (!strcmp(verb, "off")) { off(); return 0; }
   if (!strcmp(verb, "status")) { printf("bashowl is %s\n", !enabled ? "off" : ble() ? "on, but can't show anything while ble.sh draws the line" : "on"); return 0; }
   if (!strcmp(verb, "expand") && args->next) return expand(args->next->word->word, args->next->next ? args->next->next->word->word : NULL);   /* used by the engine */
-  if (!strcmp(verb, "kind") && args->next) return kind_of(args->next->word->word, strlen(args->next->word->word));   /* and these two */
+  if (!strcmp(verb, "kind") && args->next) return kind_of(args->next->word->word, strlen(args->next->word->word));   /* and the next five */
+  if (!strcmp(verb, "split") && args->next) { void *reply = find_variable("reply"); return !reply || !split(args->next->word->word, reply); }
+  if (!strcmp(verb, "forget")) return find_variable("OWL_TOK") ? forget(!!args->next) : 2;
+  if (!strcmp(verb, "may") && args->next && args->next->next && args->next->next->next && args->next->next->next->next)
+    return may_as(args->next->word->word, args->next->next->word->word, args->next->next->next->word->word, args->next->next->next->next->word->word);
   if (!strcmp(verb, "runs")) {
     void *reply = find_variable("reply");
     for (args = args->next; args && reply; args = args->next) if (runs_code(args->word->word)) { bind_array_element(reply, 0, args->word->word, 0); return 0; }

@@ -3,7 +3,7 @@
 # options: -f, -i, -I, -r, -R, -d, -v, --force, --recursive, --interactive, --interactive=always, --interactive=once,
 #     --interactive=never, --interactive=no, --recurs, --dir, --verbose, --one-file-system, --preserve-root, --preserve-root=all, --no-preserve-root
 # declined: none
-# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir -p old/empty; echo x > 'my file'; ln -s old link
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir -p old/empty; echo x > 'my file'; ln -s old link; mkdir -m 0 closed
 # examples:
 #   $ rm a.log
 #   deletes 1 file (10 B): a.log
@@ -43,6 +43,20 @@
 #   deletes 1 file (10 B): old/../a.log
 #   $ rm *.log
 #   deletes 2 files (21 B): a.log  b.log
+#   $ sudo bash -c 'cd old && rm -r empty; rm ../b.log'
+#   deletes 1 file and 1 folder (11 B): old/empty  old/../b.log
+#   each part is judged on your files as they are now
+#   $ sudo bash -c 'rm -rf "$nothing/"'
+#   $nothing is empty here
+#   this is your entire system
+#   rm refuses to delete / itself
+#   $ sudo rm -r closed
+#   deletes at least 1 folder: closed
+#   this runs with sudo, so there may be more than I can see
+#   $ sudo rm a.log > /etc/new
+#   you may not write to /etc/new, and sudo does not cover the > part, so rm will not run
+#   $ rm -r closed
+#   no preview: you may not look inside closed
 #   $ rm -r .
 #   rm refuses to delete .
 #   $ rm $(ls)
@@ -85,7 +99,8 @@ _owl_rm() {
       elif _owl_has d dir; then if _owl_empties "$p"; then todo+=("$p"); else _owl_fails "$p is not empty, so rm refuses it"; fi
       else _owl_fails "$p is a folder, so rm skips it without -r"; fi
     elif [[ -e $p || -L $p ]]; then todo+=("$p")
-    elif [[ ! $force ]]; then _owl_missing "$p"; fi
+    elif [[ ! $force ]]; then _owl_missing "$p"
+    elif _owl_hidden "$p"; then return; fi
   done
   if [[ ! $rec && ${late[0]} ]]; then                                    # rm -f link link/: the folder is refused only if it is still there
     for l in "${todo[@]}"; do [[ -d $l || -L $l ]] && odd=1; done
@@ -97,7 +112,7 @@ _owl_rm() {
   [[ $stay ]] && (( ${#args[@]} > 1 )) && { why="$stay is a link with a slash at the end, next to other names"; return; }
   [[ $rec ]] || flat=1; _owl_under "${todo[@]}"; flat=
   if [[ $stay ]]; then
-    [[ -r $stay/ && -w $stay/ && -x $stay/ ]] || { why="you may not change what is in $stay"; return; }
+    _owl_may rwx "$stay/" || { why="you may not change what is in $stay"; return; }
     found=("${found[@]:1}"); note+=("$stay is a link: with a slash at the end, rm empties its folder and keeps the link")
     [[ $force ]] || last=fail
   elif (( ${#todo[@]} > 1 )); then
@@ -188,7 +203,7 @@ _owl_list() { # names : the first three and how many more, into f. The caller's 
   printf -v f '%s, ' "${l[@]:0:3}"; f=${f%, }; more_than_one=${l[1]:+1}; (( ${#l[@]} > 3 )) && f+=" and $(( ${#l[@]} - 3 )) more"; return 0
 }
 _owl_empties() { # folder : is it empty once the names in todo are gone? rm works through its names in order
-  local q d same=()
+  local q d same=(); _owl_listed "$1" || return
   while (( at < ${#todo[@]} )); do
     q=${todo[at++]}; q=${q%"${q##*[!/]}"}; [[ $q == */* ]] || q=./$q
     d=${q%/*}; d=${d:-/}; dirs[$d]=1 gone[$d/${q##*/}]=1
@@ -203,8 +218,8 @@ _owl_rm_allowed() { # will rm ask about read-only files?
   local p d i ro=()
   for p in "${del[@]:n[0]}"; do
     [[ ${kind[$p]} == l ]] && continue
-    [[ ${kind[$p]} == d && ! -r $p ]] && { why="you may not look inside ${p#./}"; return; }
-    [[ -w $p ]] || ro+=("${p#./}")
+    [[ ${kind[$p]} == d ]] && ! { _owl_may r "$p" && { [[ -r $p ]] || _owl_may x "$p"; }; } && { why="you may not look inside ${p#./}"; return; }
+    _owl_may w "$p" || ro+=("${p#./}")
   done
   [[ $asks ]] && (( ${#ro[@]} || more )) || return 0
   if [[ $stdin ]]; then                                                  # rm asks only when its input is a terminal

@@ -48,7 +48,7 @@ _owl_rmdir() {
       [[ $odd ]] && ! _owl_plain "$p" "$k" && { why="$p goes through a link or .., and what comes before it may be gone by then"; return; }
       [[ ${gone[$k]} ]] && { _owl_fails "$l is gone by then"; break; }
       [[ " ${mounts[*]} " == *" $k "* ]] && { _owl_fails "$l is where a disk is attached, so rmdir cannot delete it"; break; }
-      [[ -r $p || $root ]] || { why="you may not look inside $l"; return; }
+      _owl_listed "$p" || return
       _owl_rmdir_left "$p" "$k" && { _owl_rmdir_full "$l"; break; }
       gone[$k]=1 odd=1 del+=("$l") kind[$l]=d
       [[ $parents && $l == */* ]] || break

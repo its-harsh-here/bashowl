@@ -17,6 +17,7 @@
 
 _owl_pkill() {
   (( $# )) || { last=fail; return; }; _owl_words "$@" || return
+  [[ $as ]] && { why="$cmd reaches only what belongs to $login, and that is not covered yet"; return; }
   local o=() l f; type -P pgrep >/dev/null || { why="this needs pgrep, from the procps package"; return; }
   for f in "${flags[@]}"; do case $f in -f) o+=(-f) ;; -x) o+=(-x) ;; -9 | -KILL | -TERM | -15) ;; *) why="$f is not covered yet"; return ;; esac; done
   (( ${#args[@]} )) || return; (( ${#args[@]} == 1 )) || { why="more than one name is not covered yet"; return; }

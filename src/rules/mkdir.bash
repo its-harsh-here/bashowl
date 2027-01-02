@@ -43,15 +43,16 @@
 
 _owl_mkdir() {
   _owl_load chmod || return
-  local a t c w x f i=-1 n new made=0 bits parents opts path=() rest mc=(); local -A val=() done=(); local real=()
+  local mask a t c w x f i=-1 n new made=0 bits parents opts path=() rest mc=(); local -A val=() done=(); local real=()
   _owl_all "$@" && _owl_options pvZm: 'parents/p verbose/v mode/m: context/Z::' "${reply[@]}" || return
   [[ ${val[Z]} ]] && { why="--context=${val[Z]} is not covered yet"; return; }
   (( ${#args[@]} )) || { last=fail; return; }
-  bits=$(( 0777 & ~8#$(umask) )) parents=$(( bits | 0300 ))
+  [[ $opts == *m* ]] || _owl_umask_for
   if [[ $opts == *m* ]]; then
     _owl_mode "${val[m]}" || { _owl_fails "${val[m]:-an empty word} is not a mode, so mkdir will refuse"; return; }
-    _owl_adjust 511 1 $(( 8#$(umask) )); bits=$new
+    _owl_umask_for || return; _owl_adjust 511 1 $mask; bits=$new
   fi
+  bits=${bits:-$(( 0777 & ~mask ))} parents=$(( 0777 & ~mask | 0300 ))
   _owl_enough; _owl_real "${args[@]}" || return
   for a in "${args[@]}"; do
     (( i++ )); [[ $a ]] || { _owl_fails "a folder needs a name"; continue; }
@@ -66,7 +67,7 @@ _owl_mkdir() {
     for (( x = 0; x < ${#path[@]}; x++ )); do
       c=${path[x]}; [[ $c ]] || continue
       [[ -d $f$c/ ]] && { f+=$c/; continue; }
-      if [[ $c == . && ! $root ]] && (( EUID )); then                       # new/. needs to go into a folder that this command made with -m
+      if [[ $c == . ]] && (( me )); then                       # new/. needs to go into a folder that this command made with -m
         w=${real[i]}; for rest in "${path[@]:x+1}"; do [[ $rest && $rest != @(.|..) ]] && w=${w%/*}; done
         t=${done[$w]}; [[ $t ]] && (( ! (t & 0100) )) && { _owl_fails "you may not look inside ${f%/} by then"; break; }
       fi
@@ -78,7 +79,7 @@ _owl_mkdir() {
       done
       if [[ ! ${done[$w]} ]]; then
         (( x < ${#path[@]} - 1 )) && [[ $opts != *p* ]] && { _owl_fails "there is no folder $f$c"; break; }
-        t=${w%/*}; t=${done[$t]}; if [[ $t && ! $root ]] && (( EUID && (t & 0300) != 0300 )); then _owl_fails "you may not change what is in ${f%/} by then"; break; fi
+        t=${w%/*}; t=${done[$t]}; if [[ $t ]] && (( me && (t & 0300) != 0300 )); then _owl_fails "you may not change what is in ${f%/} by then"; break; fi
         [[ $c == *[*?]* ]] && note+=("nothing matches $c, so that becomes the name")
         make+=("$f$c") kind[$f$c]=d n=1
         if (( x < ${#path[@]} - 1 )); then done[$w]=$parents; else done[$w]=$((bits | 01000000)); fi

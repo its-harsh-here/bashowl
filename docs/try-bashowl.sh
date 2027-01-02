@@ -48,6 +48,8 @@ file_c() { cat <<'END_OF_THIS_PART'
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/xattr.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -78,6 +80,8 @@ extern void *shell_variables, *global_variables, *find_variable(const char *), *
 extern int variable_context;
 extern char *get_string_value(const char *);
 extern int legal_number(const char *, intmax_t *);
+extern char ***all_shell_variables(void), ***all_exported_variables(void);   /* each of them starts with its name */
+extern int unbind_variable(const char *);
 extern WORD_DESC *make_word(const char *);
 extern WORD_LIST *make_word_list(WORD_DESC *, WORD_LIST *), *expand_words(WORD_LIST *);
 
@@ -286,18 +290,80 @@ static int join(char **t, long i, const char *line, void *words, long at) {
   return 1;
 }
 
+/* Splits a line into words the way bash does, into the array. Returns 0 when it is more than one line. */
+static int split(const char *line, void *words) {
+  char **t = history_tokenize(line); const char *c; long i, at = 0, lines = 0;
+  for (i = 0; t && t[i]; i++) if (strcmp(t[i], ")") || !i || !join(t, i, line, words, at)) bind_array_element(words, at++, t[i], 0);
+  for (c = line + strspn(line, " \t\n"); *c; c++) if (*c == '\n' && c[strspn(c, " \t\n")]) lines++;
+  for (i = 0; t && t[i]; i++) for (c = t[i]; *c; c++) if (*c == '\n') lines--;
+  return lines <= 0;                                /* history_tokenize drops the line breaks between words */
+}
+
+/* For code that another shell runs: forgets the variables of this one that are not exported, or all of them. Only in a copy. */
+static int forget(int all) {
+  static const char *const keep[] = { "BASH", "OWL_", "EUID", "UID", "PPID", "PWD", "PATH", "IFS", "SHELLOPTS", NULL };
+  int depth = variable_context, i, j; void *scope = shell_variables; char ***v, ***x;
+  shell_variables = global_variables; variable_context = 0; strict = 0;
+  v = all_shell_variables(); x = all ? NULL : all_exported_variables();
+  for (i = 0; v && v[i]; i++) {
+    for (j = 0; keep[j] && strncmp(*v[i], keep[j], strlen(keep[j])); j++) ;
+    if (keep[j]) continue;
+    for (j = 0; x && x[j] && strcmp(*v[i], *x[j]); j++) ;
+    if (!x || !x[j]) unbind_variable(*v[i]);
+  }
+  bind_variable("IFS", " \t\n", 0);
+  shell_variables = scope; variable_context = depth; setifs(find_variable("IFS"));
+  return 0;
+}
+
+static unsigned long number(const char **s) { unsigned long n = 0; for (; **s >= '0' && **s <= '9'; ++*s) n = n * 10 + **s - '0'; return n; }   /* no strtoul, for the same reason as no sscanf */
+
+static int member(const char *groups, gid_t g) {
+  for (; *groups; groups += strspn(groups, " ")) { if (strspn(groups, "0123456789") == 0) break; if (number(&groups) == g) return 1; }
+  return 0;
+}
+
+/* May a user with these groups do all of this with a file: r, w, x, or o for owning it? For a command that runs as somebody else, as
+ * with sudo -u. It goes along the path like Linux does, because a folder on the way may be closed. 0 yes, 1 no, 2 nobody can tell. */
+static int may(const char *want, uid_t uid, const char *groups, const char *path) {
+  char cur[PATH_MAX] = "", rest[PATH_MAX], next[PATH_MAX], to[PATH_MAX]; const char *need; struct stat st; struct statvfs fs; int links = 0, bits, last;
+  size_t n; ssize_t len;
+  if (!*path || strlen(path) >= PATH_MAX) return 2;
+  strcpy(rest, path);
+  for (;;) {
+    if (*rest == '/') { strcpy(cur, "/"); memmove(rest, rest + strspn(rest, "/"), strlen(rest + strspn(rest, "/")) + 1); }
+    last = !*rest; need = last ? want : "x";
+    if (stat(*cur ? cur : ".", &st)) return errno == ENOENT || errno == ENOTDIR ? 1 : 2;
+    if (strchr(need, 'o') && st.st_uid != uid) return 1;
+    bits = (strchr(need, 'r') ? 4 : 0) | (strchr(need, 'w') ? 2 : 0) | (strchr(need, 'x') ? 1 : 0);
+    if (uid && bits) {
+      if (st.st_uid == uid) { if (bits & ~(st.st_mode >> 6)) return 1; }
+      else if (getxattr(*cur ? cur : ".", "system.posix_acl_access", NULL, 0) > 0) return 2;    /* more rules than the usual nine letters */
+      else if (bits & ~(st.st_mode >> (member(groups, st.st_gid) ? 3 : 0))) return 1;
+    }
+    if (last) return bits & 2 && !statvfs(*cur ? cur : ".", &fs) && fs.f_flag & ST_RDONLY;
+    n = strcspn(rest, "/");
+    len = snprintf(next, sizeof next, "%s%s%.*s", cur, *cur && cur[strlen(cur) - 1] != '/' ? "/" : "", (int)n, rest);
+    if (len < 0 || (size_t)len >= sizeof next) return 2;
+    memmove(rest, rest + n + strspn(rest + n, "/"), strlen(rest + n + strspn(rest + n, "/")) + 1);
+    if (lstat(next, &st)) return errno == ENOENT || errno == ENOTDIR ? 1 : 2;
+    if (!S_ISLNK(st.st_mode)) { strcpy(cur, next); continue; }
+    if (++links > 40 || (len = readlink(next, to, sizeof to - 1)) <= 0 || len + strlen(rest) + 2 > sizeof to) return 2;
+    to[len] = 0; if (*rest) { strcat(to, "/"); strcat(to, rest); }
+    strcpy(rest, to);                               /* goes on from the folder the link is in, or from / */
+  }
+}
+
+static int may_as(const char *want, const char *uid, const char *groups, const char *path) { return may(want, number(&uid), groups, path); }
+
 /* Runs in the copy. The copy must never run the user's traps, or trip over options such as "set -e". */
 static int run_engine(const char *line) {
-  static const char off[] = "euxv"; char **t = history_tokenize(line); const char *c; long i, at = 0, lines = 0;
+  static const char off[] = "euxv"; long i;
   function_trace_mode = error_trace_mode = 0;       /* so that the next line drops every trap */
   restore_original_signals(); without_job_control(); subshell_environment = 0x8;
   strict = unbound_vars_is_error; expand_aliases = 0;   /* aliases in the line are already resolved; ours must not change */
   for (i = 0; off[i]; i++) change_flag(off[i], '+');
-  void *words = make_new_array_variable(copy("OWL_TOK"));
-  for (i = 0; t && t[i]; i++) if (strcmp(t[i], ")") || !i || !join(t, i, line, words, at)) bind_array_element(words, at++, t[i], 0);
-  for (c = line + strspn(line, " \t\n"); *c; c++) if (*c == '\n' && c[strspn(c, " \t\n")]) lines++;
-  for (i = 0; t && t[i]; i++) for (c = t[i]; *c; c++) if (*c == '\n') lines--;
-  if (lines > 0) return decline("more than one line is not covered yet");   /* history_tokenize drops the line breaks between words */
+  if (!split(line, make_new_array_variable(copy("OWL_TOK")))) return decline("more than one line is not covered yet");
   if (place_keywords_in_env) return decline("set -k is on");   /* it takes x=y away from the command, wherever it stands */
   if (!engine) return decline("bashowl has not been switched on here");
   if (outdated()) return decline("bashowl was updated or removed, so open a new terminal");
@@ -526,7 +592,11 @@ static int say(WORD_LIST *args) {
   if (!strcmp(verb, "off")) { off(); return 0; }
   if (!strcmp(verb, "status")) { printf("bashowl is %s\n", !enabled ? "off" : ble() ? "on, but can't show anything while ble.sh draws the line" : "on"); return 0; }
   if (!strcmp(verb, "expand") && args->next) return expand(args->next->word->word, args->next->next ? args->next->next->word->word : NULL);   /* used by the engine */
-  if (!strcmp(verb, "kind") && args->next) return kind_of(args->next->word->word, strlen(args->next->word->word));   /* and these two */
+  if (!strcmp(verb, "kind") && args->next) return kind_of(args->next->word->word, strlen(args->next->word->word));   /* and the next five */
+  if (!strcmp(verb, "split") && args->next) { void *reply = find_variable("reply"); return !reply || !split(args->next->word->word, reply); }
+  if (!strcmp(verb, "forget")) return find_variable("OWL_TOK") ? forget(!!args->next) : 2;
+  if (!strcmp(verb, "may") && args->next && args->next->next && args->next->next->next && args->next->next->next->next)
+    return may_as(args->next->word->word, args->next->next->word->word, args->next->next->next->word->word, args->next->next->next->next->word->word);
   if (!strcmp(verb, "runs")) {
     void *reply = find_variable("reply");
     for (args = args->next; args && reply; args = args->next) if (runs_code(args->word->word)) { bind_array_element(reply, 0, args->word->word, 0); return 0; }
@@ -577,7 +647,8 @@ file_engine() { cat <<'END_OF_THIS_PART'
 _owl_expand() {
   reply=(); bashowl expand "$@"
   case $? in
-    0) return 0 ;; 2) why=quiet ;;                                    # a quote is still open: wait for more
+    0) if [[ $inner && $1 == *[*?[]* ]] && (( base_me != EUID )); then _owl_unseen "$1" || return; fi; return 0 ;;
+    2) why=quiet ;;                                    # a quote is still open: wait for more
     3) why="${1:0:30} is not set, so bash will stop (set -u is on)" ;;
     *) why="${1:0:30} is only known once it runs" ;;
   esac
@@ -622,13 +693,13 @@ _owl_only() {
 }
 
 # _owl_options SHORT LONG words... : reads options the way getopt does, for commands where an option takes a word with it. The words are
-# already expanded. SHORT is as in getopt, "cm:v". LONG names the letter each long option stands for, "mode/m: verbose/v context/Z::".
+# already expanded. SHORT is as in getopt, "cm:v", and with a + in front, options end at the first name. LONG names the letter each long option stands for, "mode/m: verbose/v context/Z::".
 # opts gets the letters in the order they were given, val[x] the word that came with x, and args the rest.
 _owl_options() {
   local s=$1 l=$2 w f k h only= need=; shift 2; args=() opts= val=()
   for w in "$@"; do
     if [[ $need ]]; then val[$need]=$w need=
-    elif [[ $only || $w != -?* ]]; then args+=("$w")
+    elif [[ $only || $w != -?* ]]; then args+=("$w"); [[ $s == +* ]] && only=1
     elif [[ $w == -- ]]; then only=1
     elif [[ $w == --* ]]; then
       f=${w%%=*} k= h=; for h in $l help/- version/-; do                 # a long option may be cut short, as long as only one fits
@@ -652,6 +723,7 @@ _owl_options() {
       done
     fi
   done
+  [[ $need && $s == +* ]] && { hungry=1; return 1; }
   [[ ! $need ]] || { _owl_fails "$cmd stops with an error: -$need needs a word after it"; return 1; }
 }
 _owl_twice() { # letter : for an option whose every word is checked, while only the last one counts
@@ -730,7 +802,7 @@ _owl_environment() { # name : what the command finds under this name in its envi
   reply=()
   [[ $given == *" $1 "* ]] && { why="$1 is set just for this command"; return 1; }
   [[ -v $1 && ${!1@a} == *x* ]] || return 0
-  [[ $root ]] && { why="sudo may not pass $1 on"; return 1; }
+  [[ $scrub ]] && { why="$scrub may not pass $1 on"; return 1; }
   reply=("${!1}")
 }
 
@@ -739,7 +811,7 @@ _owl_blind() { # sentence : this part of the line has no preview, but the others
   local b; for b in "${blind[@]}"; do [[ $b == "$1" ]] && return; done; blind+=("$1")
 }
 _owl_hidden() { # a name that seems not to be there: or may you only not look? Then nobody knows
-  local d=$1; while [[ ! -e $d && $d == */* ]]; do d=${d%/*}; [[ -d ${d:-/} && ! -x ${d:-/} ]] && { why="you may not look inside ${d:-/}"; return; }; done
+  local d=$1; while [[ ! -e $d && $d == */* ]]; do d=${d%/*}; [[ -d ${d:-/} ]] && ! { [[ -x ${d:-/} ]] && _owl_may x "${d:-/}"; } && { why="you may not look inside ${d:-/}"; return; }; done
   return 1
 }
 _owl_missing() { # a name that is not there: is it a pattern that matched nothing?
@@ -747,24 +819,28 @@ _owl_missing() { # a name that is not there: is it a pattern that matched nothin
   if [[ ! $1 ]]; then _owl_fails "an empty name does not exist"; elif [[ $1 == *[*?[]* ]]; then _owl_fails "nothing matches $1"; else _owl_fails "$1 does not exist"; fi
 }
 _owl_opens() { # names... : files that a command opens for writing before it does anything else. Fails at the first one it cannot open
-  local f d l=() keys=() bad=
+  local f d w l=() keys=() bad=
   for f in "$@"; do
-    [[ $f == /dev/std@(out|err) ]] && continue
+    [[ $f == /dev/std@(out|err) ]] && continue; w=$f
     if [[ -L $f ]]; then [[ -e $f ]] || { why="$f is a broken link"; return 1; }; f=$(realpath -- "$f"); f=${f#"$PWD"/}; fi
     d=.; [[ $f == */* ]] && d=${f%/*} && d=${d:-/}
     if [[ ! $f ]]; then bad="a file to write to has no name"
     elif [[ ! -d $d ]]; then _owl_hidden "$d" && return 1; bad="there is no folder $d"
     elif [[ -d $f ]]; then bad="$f is a folder"
     elif [[ -c $f || -b $f || -p $f ]]; then continue
-    elif [[ $root && ! -x $d ]]; then why="you may not look inside $d"; return 1
-    elif [[ ! $root ]] && { [[ ! -x $d ]] || { [[ -e $f ]] && [[ ! -w $f ]]; } || { [[ ! -e $f ]] && [[ ! -w $d ]]; }; }; then bad="you may not write to $f"; fi
+    elif [[ ! -x $d ]] && _owl_may x "$d"; then why="you may not look inside $d"; return 1
+    elif ! if [[ -e $f ]]; then _owl_may w "$w"; else _owl_may wx "$d"; fi; then bad="you may not write to $f"; fi
     [[ $bad ]] && break; l+=("$f")
   done
   _owl_once "${l[@]}" || return
   for f in "${reply[@]}"; do if [[ -e $f ]]; then over+=("$f"); else make+=("$f"); fi; done
   [[ ! $bad ]] || { _owl_fails "$bad, so $cmd stops"; return 1; }
 }
-_owl_empty() { [[ -z $(find "${1/#-/./-}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]]; }
+_owl_listed() { [[ -r $1 ]] || { why="you may not look inside $1"; return 1; }; }     # folder : can you see which names are in it? What sudo sees doesn't help
+_owl_empty() { # folder
+  _owl_listed "$1" || return
+  [[ -z $(find "${1/#-/./-}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]]
+}
 
 # Lists everything under the given paths into found, stopping at the limit. With flat set, only the paths themselves.
 # walk=-L goes through links, and stay_on=-xdev doesn't go into other disks.
@@ -807,6 +883,33 @@ _owl_split() { # path : its folder into q, its last part into p
   if [[ $p == */* ]]; then q=${p%/*}/ p=${p##*/}; else q=./; fi
 }
 
+# ---- Who runs it ----
+# me is the user id a command runs as: yours, 0 behind sudo, or another one behind sudo -u NAME. Then as has the groups of that user, and login
+# the name. root is set behind sudo and the like when they make the command root's.
+
+_owl_may() { # rights path : may whoever runs this command do that? Rights are r, w and x. Ask this, and not [[ -w $file ]], which is only about you
+  if [[ $as ]]; then
+    bashowl may "$1" "$me" "$as" "$2"; case $? in 0) return 0 ;; 1) theirs_not=1 ;; *) why="bashowl can't see what $login may do with $2" ;; esac; return 1
+  fi
+  (( me || EUID == 0 )) || return 0
+  [[ ( $1 != *r* || -r $2 ) && ( $1 != *w* || -w $2 ) && ( $1 != *x* || -x $2 ) ]]
+}
+_owl_read() { _owl_may r "$1" || return 1; [[ -r $1 ]] || return 2; }      # file : may they read it? 0 yes, 1 no, 2 yes, but you may not, so bashowl can't look
+_owl_owns() { if [[ $as ]]; then bashowl may o "$me" "$as" "$1"; else [[ -O $1 ]]; fi; }     # path : does it belong to whoever runs this command?
+_owl_groups() { groups=" ${as:-$(command id -G)} "; }                     # the groups of whoever runs this command, the main one first for others
+_owl_umask() { # fills mask with the umask the command gets
+  mask=$(( 8#$(umask) )); [[ $masked ]] || return 0
+  case $masked in
+    22) mask=$(( mask | 022 )) ;;                                        # sudo adds 022 to yours
+    022) mask=$(( 022 )) ;;                                              # run0 starts from nothing
+    *) [[ $masked == mine ]] && (( mask == 022 )) || { why="bashowl can't know the umask $cmd gets there"; return 1; } ;;     # some systems keep yours, others set 022
+  esac
+}
+
+_owl_umask_for() { # the same, after _owl_mode. Only a mode such as +x, without u, g, o or a, depends on it
+  local i; mask=$(( 8#$(umask) )); for (( i = 1; i < ${#mc[@]}; i += 5 )); do (( mc[i] )) || { _owl_umask; return; }; done
+}
+
 # ---- 2. What each command would do ------------------------------------------------------------------
 # That is in rules/NAME.bash, one file for each command, and it is read only when that command is in the line.
 # Its function _owl_NAME fills: del, over, make, chg, moved, back (paths) and warn, note (sentences). back has pairs, like moved: a file, and
@@ -828,22 +931,30 @@ _owl_allowed() {
   case $needs in
     folder) in+=("${over[@]:n[1]}" "${chg[@]:n[3]}") ;;
     checked) self=("${over[@]:n[1]}") ;;
-    owner) for p in "${chg[@]:n[3]}"; do [[ -O $p ]] || { why="$p belongs to someone else"; return; }; done ;;
+    owner) for p in "${chg[@]:n[3]}"; do _owl_owns "$p" || { why="$p belongs to someone else"; return; }; done ;;
     *) self=("${over[@]:n[1]}" "${chg[@]:n[3]}") ;;
   esac
+  if [[ $as ]]; then                                                       # a name you can see may be out of reach for them
+    for p in "${args[@]}"; do
+      [[ $p == */* || -e $p || -L $p ]] || continue; p=${p%"${p##*[!/]}"}; d=.; [[ $p == */* ]] && d=${p%/*} && d=${d:-/}
+      [[ ${seen[$d]} ]] || { seen[$d]=1; [[ -d $d ]] && ! _owl_may x "$d" && { why="$login may not look inside $d"; [[ $d == . ]] && why="$login may not look inside this folder"; return; }; }
+    done; seen=()
+  fi
   for p in "${self[@]}"; do
     [[ ${swap[$p]} ]] && { in+=("$p"); continue; }
-    [[ -w $p ]] && continue
+    _owl_may w "$p" && continue
     if [[ $needs == either ]]; then in+=("$p"); else why="you may not change $p"; return; fi
   done
   for p in "${in[@]}"; do
     p=${p%"${p##*[!/]}"}; d=.; [[ $p == */* ]] && d=${p%/*} && d=${d:-/}
     if [[ ! ${seen[$d]} ]]; then
-      seen[$d]=1; [[ -d $d && ! ( -w $d && -x $d ) ]] && { [[ $d == . ]] && d="this folder"; why="you may not change what is in $d"; return; }
+      seen[$d]=1; [[ -d $d ]] && ! _owl_may wx "$d" && { [[ $d == . ]] && d="this folder"; why="you may not change what is in $d"; return; }
     fi
-    [[ -k $d && ( -e $p || -L $p ) && ! -O $p && ! -O $d ]] && { why="$p belongs to someone else"; return; }
+    [[ -k $d && ( -e $p || -L $p ) ]] && ! _owl_owns_name "$p" && ! _owl_owns "$d" && { why="$p belongs to someone else"; return; }
   done
 }
+
+_owl_owns_name() { if [[ -L $1 ]]; then [[ $(stat -c %u -- "$1") == "$me" ]]; else _owl_owns "$1"; fi; }    # for a link, the link itself
 
 # A disk, folder or file can be attached at a name from somewhere else, as /etc/hosts is in a container. Such a name can't be deleted, renamed
 # or replaced, not even by root. Writing into the file works. rm, rmdir, find, sed and shred look at this themselves.
@@ -952,7 +1063,7 @@ _owl_reads() {
 # What a command of kind 5 would run. Nobody can know in advance what that does, unless the code is written out, and looking into that is
 # still to come.
 _owl_runs() {
-  local i w c= takes= skip=0 shell= code= file= inner=
+  local i w c= takes= skip=0 shell= code= file= inner= odd=
   case $cmd in
     sh | bash | dash | rbash | python | python3* | perl)
       case $cmd in python*) takes=WX c=c ;; perl) takes=I c=eE ;; *) takes=oO c=c shell=1 ;; esac
@@ -960,14 +1071,17 @@ _owl_runs() {
         w=${plain[i]}
         if [[ $w == -- ]]; then file=${plain[i+1]}; break
         elif [[ $w == --@(rcfile|init-file) ]]; then (( ++i ))
-        elif [[ $w == --* ]]; then continue
+        elif [[ $w == --* ]]; then odd=1; continue
         elif [[ $shell && $w == -*c* || $w == -*[$c] ]]; then
-          code=${plain[i+1]}; while [[ $shell && $code == -* ]]; do (( ++i )); code=${plain[i+1]}; done; break
+          [[ $w == -*([cx]) ]] || odd=1
+          code=${plain[i+1]}; while [[ $shell && $code == -* ]]; do (( ++i )); odd=1; code=${plain[i+1]}; done; break
         elif [[ $w == -*[$c]?* ]]; then code=${w#*[$c]}; break
         elif [[ $cmd == python* && $w == -m* ]]; then file=${w#-m}; file="the module ${file:-${plain[i+1]}}"; break
-        elif [[ $w == [-+]*[$takes] ]]; then (( ++i ))
-        elif [[ $w != -?* && ! ( $shell && $w == +?* ) ]]; then file=$w; break; fi
+        elif [[ $w == [-+]*[$takes] ]]; then odd=1; (( ++i ))
+        elif [[ $w != -?* && ! ( $shell && $w == +?* ) ]]; then file=$w; break
+        elif [[ $w != -x ]]; then odd=1; fi
       done
+      [[ $shell && $code && ! $odd$unsure && $cmd != rbash ]] && { _owl_code "$cmd" "$code"; return; }
       [[ $file == - ]] && file=
       if [[ ! $code$file ]]; then
         if [[ $prev == @('|'|'|&') ]]; then _owl_blind "runs whatever ${source:-comes in} ${source:+prints}"
@@ -977,11 +1091,6 @@ _owl_runs() {
       fi ;;
     eval) code="${plain[*]}" ;;
     . | source) file=${plain[0]} ;;
-    su | runuser)
-      for (( i = 0; i < ${#plain[@]}; i++ )); do
-        if [[ ${plain[i]} == @(-*([lmp])c|--command) ]]; then code=${plain[i+1]}; elif [[ ${plain[i]} == --command=* ]]; then code=${plain[i]#*=}; fi
-      done
-      [[ $code ]] || _owl_blind "opens a shell, and what you type in there decides what changes" ;;
     editor | ex | nano | pico | rnano | rview | vi | view | vim | vim.tiny | sudoedit | visudo) _owl_blind "opens an editor, and what you do in there decides what changes" ;;
     make) _owl_blind "runs what the Makefile says, and bashowl can't look inside" ;;
     awk | mawk | nawk) _owl_blind "this awk program may write files or run commands, and there is no preview for it yet" ;;
@@ -1035,7 +1144,8 @@ _owl_mark() { local i; for (( i = ${#ways[@]}; i < ${#chg[@]}; i++ )); do ways[i
 _owl_count() { count=$(( ${#del[@]} + ${#over[@]} + ${#make[@]} + ${#chg[@]} + ${#moved[@]} + ${#back[@]} + ${#warn[@]} + ${#blind[@]} )); }
 
 _owl_command() { # separator words... : one command from the line
-  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= looks= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
+  local lost=$base_lost me=$base_me as=$base_as root=$base_root scrub=$base_scrub masked=$base_masked login=$base_login home= goes= code= shell= rest=() ended= wrapped= theirs_not= from= lean= dashed= plainly=
+  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= looks= ran= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
   (( $# )) || return
   _owl_count; before=$count; n=(${#del[@]} ${#over[@]} ${#make[@]} ${#chg[@]} ${#moved[@]} ${#warn[@]} ${#note[@]} ${#back[@]} ${#blind[@]})
   [[ $prev == @('|'|'|&') ]] && stdin=/dev/null                           # where its input comes from, if not from the terminal
@@ -1055,17 +1165,29 @@ _owl_command() { # separator words... : one command from the line
   done
   set -- "${words[@]}"
   while (( $# )); do
-    if [[ $1 == @(sudo|doas|env) ]]; then
+    w=${1#\\}; w=${w#/usr}; w=${w#/bin/}
+    if [[ $w == @(sudo|doas|su|runuser|pkexec|run0) ]] && { [[ $outside || $w != "$1" ]] || ! { [[ $mine == *" $w "* ]] || declare -F -- "$w" >/dev/null; }; }; then
+      outside=$w dashed= plainly=; _owl_load sudo && _owl_wrapper "$@" || return
+      [[ $goes ]] && { _owl_go || return; }
+      set -- "${rest[@]}"; [[ $ended ]] && break
+    elif [[ $1 == env ]]; then
       [[ $2 == -* ]] && { why="$1 $2 is not covered yet"; return; }
-      [[ $1 != env ]] && root=1 sudo=1; outside=$1; shift
+      outside=$1 plainly=; shift
+    elif [[ $outside && $1 == @(builtin|command|time|!) ]]; then
+      type -P "$1" >/dev/null && { why="$outside $1 is not covered yet"; return; }
+      ended=unknown; _owl_fails "$1 is built into bash, so $outside cannot run it"; ended=$last; set --; break
     elif [[ $1 == builtin ]]; then
       shift; [[ $1 == -- ]] && shift; (( $# )) || break
       _owl_expand "$1" || return; [[ $'\n'$(compgen -b)$'\n' == *$'\n'"${reply[0]}"$'\n'* ]] || { alien=${reply[0]}; set --; break; }
     elif [[ $1 == command && $2 == -[vV] ]]; then set -- type "${@:3}"; break                 # it only looks the name up
     elif [[ $1 == @(command|nohup|time) && $2 == -* ]]; then
       if [[ $1 == @(command|time) && $2 == @(-p|--) ]]; then set -- "$1" "${@:3}"; else why="$1 $2 is not covered yet"; return; fi
-    elif [[ $1 == @(command|nohup|time|!) ]]; then [[ $1 == '!' ]] && neg=1; [[ $1 == nohup ]] && stdin=/dev/null outside=$1 hup=1; shift
+    elif [[ $1 == @(command|nohup|time|!) ]]; then [[ $1 == '!' ]] && neg=1; [[ $1 == nohup ]] && stdin=/dev/null outside=$1 hup=1; [[ $1 == command ]] && plainly=1; shift
     elif [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]]; then
+      if [[ $plainly || $outside == @(doas|pkexec|run0|nohup) ]]; then     # only the shell, env and sudo read this as a variable
+        ended=fail; _owl_fails "there is no command ${1:0:30}"; set --; break
+      fi
+      [[ $dashed && $outside == sudo ]] && { why="some versions of sudo look for a command named ${1:0:30} here"; return; }
       (( $# == 1 )) && [[ $sep != '|' ]] && frozen="an earlier part of this line sets a variable first"; given+=" ${1%%[+=]*} "; shift
     else break; fi
   done
@@ -1076,10 +1198,11 @@ _owl_command() { # separator words... : one command from the line
   done
   [[ $path == */* && ${path%/*} != ?(/usr|/usr/local)/?(s)bin ]] && cmd=$path                       # ./mv can be any program
   who=$cmd
-  if [[ $frozen ]] && { _owl_knows "$cmd" || (( ${#redir[@]} )); }; then why=$frozen; return; fi
+  if [[ $frozen ]] && { [[ $code ]] || _owl_knows "$cmd" || (( ${#redir[@]} )); }; then why=$frozen; return; fi
   [[ "${words[*]}" =~ \$\{[^}]*=|\$(\(\(|\[).*(=|\+\+|--) || $cmd == printf && "$*" == *-v* ]] && frozen="an earlier part of this line sets a variable first"
-  last=unknown args=(); [[ $alien ]] && _owl_fails "$alien is not built into bash, so builtin will refuse"
-  if [[ $cmd ]] && { [[ $mine == *" $cmd "* ]] || declare -F -- "$cmd" >/dev/null; }; then
+  last=${ended:-unknown} args=(); [[ $alien ]] && _owl_fails "$alien is not built into bash, so builtin will refuse"
+  if [[ $code ]]; then cmd=$outside; _owl_load bash && _owl_code "$shell" "$code"
+  elif [[ $cmd && ! $outside ]] && { [[ $mine == *" $cmd "* ]] || declare -F -- "$cmd" >/dev/null; }; then
     _owl_knows "$cmd" && { why="$cmd is a function of your own here"; return; }
     frozen="an earlier part of this line runs a function first"
     _owl_blind "runs your own function $cmd, and bashowl can't look inside"
@@ -1088,22 +1211,47 @@ _owl_command() { # separator words... : one command from the line
       cd)
         _owl_words "$@" || return; reply=("${flags[@]}" "${args[@]}")
         (( ${#reply[@]} )) || reply=("$HOME")                              # also for cd $x, when x is empty
+        if [[ ! $outside && $lost ]]; then
+          _owl_lost "${reply[@]}" && return; base_lost=
+        fi
         if [[ $outside ]]; then
-          if type -P cd >/dev/null; then last=ok; else _owl_fails "cd is built into bash, so $outside cannot run it"; fi
+          if type -P cd >/dev/null; then last=maybe; [[ ! $goes$as && -d ${reply[0]} ]] && last=ok; else _owl_fails "cd is built into bash, so $outside cannot run it"; fi
         elif [[ $sep == @('|'|'&'|'|&') ]]; then :
+        elif [[ $as ]] && ! _owl_may x "${reply[0]}"; then _owl_fails "you may not open ${reply[0]}"
+        elif [[ $inner ]] && { _owl_hidden "${reply[0]}/x" || [[ -d ${reply[0]} && ! -x ${reply[0]} ]] && (( base_me != EUID )); }; then why="you may not look inside ${reply[0]}"; return
+        elif [[ $inner ]] && { local whole=1; _owl_anchor 0 0 0 0 0 0 0 0; whole= strayed=1; false; }; then :
         elif builtin cd -- "${reply[0]}" &>/dev/null; then last=ok went=1
         elif [[ -d ${reply[0]} ]]; then _owl_fails "you may not open ${reply[0]}"
         else _owl_fails "there is no folder ${reply[0]}"; fi ;;
       true | : | echo | printf) last=ok ;;
       false) last=fail ;;
       export | declare | typeset | local | readonly | read | mapfile | readarray | unset | eval | source | . | set | shopt | pushd | popd | let | trap | exec | alias | unalias | getopts | umask)
+        if [[ $outside ]]; then
+          if type -P "$cmd" >/dev/null; then _owl_unruled "$@"; else _owl_fails "$cmd is built into bash, so $outside cannot run it"; fi
+        else
         frozen="an earlier part of this line changes the shell first"
-        [[ $cmd == @(eval|source|.|exec) ]] && _owl_unruled "$@" ;;
-      *) if _owl_knows "$cmd"; then _owl_load "$cmd" || return; rule=_owl_${cmd//[!a-zA-Z0-9_]/_} last=ok; $rule "$@"; elif [[ $cmd ]]; then _owl_unruled "$@"; fi ;;
+        [[ $cmd == @(eval|source|.|exec) ]] && _owl_unruled "$@"; fi ;;
+      *) if _owl_knows "$cmd"; then
+           if [[ $lost && $cmd != @(bash|sh|dash) ]]; then _owl_all "$@" || return; set -- "${reply[@]@Q}"; _owl_lost "${reply[@]}" && return; fi
+           _owl_load "$cmd" || return; rule=_owl_${cmd//[!a-zA-Z0-9_]/_} last=ok
+           case $cmd in                                                    # may it change something, if not now, then with one file more?
+             find) [[ "$*" =~ -(delete|exec|ok|fprint|fls) ]] && acts=1 ;;
+             git) [[ "$*" =~ (^| )(status|log|diff|show|blame|grep|branch)( |$) ]] || acts=1 ;;
+             *) acts=1 ;;
+           esac
+           $rule "$@"; elif [[ $cmd ]]; then _owl_unruled "$@"; fi ;;
     esac
   fi
   [[ $why || ! $rule ]] || _owl_attached
-  [[ ! $why && ! $root ]] && (( EUID )) && { _owl_allowed; [[ ! $why && $rule ]] && declare -F "${rule}_allowed" >/dev/null && "${rule}_allowed"; }
+  [[ ! $why ]] && (( me )) && { _owl_allowed; [[ ! $why && $rule ]] && declare -F "${rule}_allowed" >/dev/null && "${rule}_allowed"; }
+  [[ ! $why ]] && (( me != EUID )) && _owl_unsure_names
+  [[ $lost && ! $why ]] && for w in "${del[@]:n[0]}" "${over[@]:n[1]}" "${make[@]:n[2]}" "${chg[@]:n[3]}" "${moved[@]:n[4]}" "${back[@]:n[7]}"; do
+    [[ $w == /* ]] || { why="$lost, and you may not look in there"; return; }
+  done
+  [[ $from ]] && { _owl_load bash && _owl_anchor "${n[@]}"; builtin cd -- "$from" || why="this folder cannot be opened again"; }
+  if [[ $theirs_not ]]; then                                               # what the rules call "you" is whoever runs the command
+    [[ $why == "you may not"* ]] && why="$login${why#you}"; for (( i = n[6]; i < ${#note[@]}; i++ )); do [[ ${note[i]} == "you may not"* ]] && note[i]="$login${note[i]#you}"; done
+  fi
   [[ $why ]] && return
   _owl_inside
   if [[ $hup && $cmd && $sep != @('|'|'|&') ]]; then                       # on a terminal, nohup writes to a file
@@ -1122,14 +1270,14 @@ _owl_inside() { # is there a command inside a word, as in $(...)?
 # looks=. from a rule says that the command reads what is in its files, so a > that empties one of them under another name changes what it does.
 # In place of the dot can be one more file that it reads.
 _owl_redirect() { # operator word
-  local op=$1 w=$2 d p k keys=()
+  local op=$1 w=$2 d p k lost keys=() me=$base_me as=$base_as                   # the shell opens it, before sudo even starts
   [[ $w ]] || return; _owl_expand "$w" || return
   (( ${#reply[@]} == 1 )) || { why="$w is not a single file name"; return; }
-  w=${reply[0]}
+  w=${reply[0]}; lost=$base_lost; [[ $lost ]] && _owl_lost "$w" && return
   if [[ $op == '<' ]]; then
     if [[ ! -e $w ]]; then                                                 # unless an earlier > has just made it
       _owl_once "$w" "${opened[@]}" || return; for p in "${keys[@]:1}"; do [[ $p == "${keys[0]}" ]] && return; done; _owl_dead "$w does not exist"
-    elif [[ ! -r $w ]]; then _owl_dead "you may not read $w${root:+, and sudo does not cover the < part}"; fi
+    elif ! _owl_may r "$w"; then _owl_dead "${base_login:-you} may not read $w${wrapped:+, and $wrapped does not cover the < part}"; fi
     return
   fi
   if [[ -d $w ]]; then _owl_dead "$w is a folder"; return; fi
@@ -1137,10 +1285,12 @@ _owl_redirect() { # operator word
   if [[ $w == */* && ! -d ${w%/*}/ ]]; then _owl_dead "there is no folder ${w%/*}"; return; fi
   if [[ -L $w ]]; then [[ -e $w ]] || { why="$w is a broken link"; return; }; w=$(realpath -- "$w"); w=${w#"$PWD"/}; fi
   d=.; [[ $w == */* ]] && d=${w%/*} && d=${d:-/}
-  if [[ -e $w && ! -w $w || ! -e $w && ! ( -w $d && -x $d ) ]]; then     # bash opens the file, before sudo even starts
-    _owl_dead "you may not write to $w${root:+, and sudo does not cover the $op part}"; return
+  [[ -e $w ]] || (( base_me == EUID )) || { _owl_hidden "$w" && return; }
+  if ! if [[ -e $w ]]; then _owl_may w "$w"; else _owl_may wx "$d"; fi; then
+    [[ $why ]] || _owl_dead "${base_login:-you} may not write to $w${wrapped:+, and $wrapped does not cover the $op part}"; return
   fi
   _owl_knows "$cmd" || args=()
+  [[ $ran ]] && { _owl_meets "$w" && return; args=(); }
   [[ $looks && -e $w ]] && for p in "$looks" "${args[@]}"; do              # a link, or a second name of the same file
     [[ $p -ef $w ]] && { why="$w is also among the files $cmd works on"; return; }
   done
@@ -1177,17 +1327,10 @@ _owl_merge() { # a file that several parts of the line write is still one file, 
   done
   over=("${x[@]}") make=("${y[@]}") chg=("${z[@]}") ways=("${s[@]}")
 }
-_owl_main() {
-  local seg=() args=() flags=() reply=() found=() del=() over=() make=() chg=() ways=() moved=() back=() warn=() note=() blind=() empty=() grave=() top=() old=() new=()
-  local -A kind=() size=() swap=()
-  shopt -u nocasematch                                               # -a and -A are not the same option
-  local w IFS=$' \t\n' mine=                                         # words are still split with your own IFS
-  for w in find stat diff sed tar git lsblk realpath ps pgrep command_not_found_handle; do
-    declare -F "$w" >/dev/null && { mine+=" $w "; unset -f "$w"; }    # look things up with the real tools
-  done
-  local why= what= sudo= flat= walk= stay_on= more=0 lines=0 sample= i n=${#OWL_TOK[@]} steps=0 frozen= root= human= last=ok last_before=ok prev= count i0 who= at_end= went=
+_owl_walk_line() { # words... : every command of a line
+  local tok=("$@") n=$# i w seg=() prev= i0
   for (( i = 0; i <= n; i++ )); do
-    w=${OWL_TOK[i]-;}; [[ $w == '#'* ]] && { i=$n; w=';'; }            # a comment ends the line
+    w=${tok[i]-;}; [[ $w == '#'* ]] && { i=$n; w=';'; }            # a comment ends the line
     case $w in
       ';' | '&&' | '||' | '|' | '|&' | '&' | ';;' | $'\n')
         if [[ $prev == '&&' && $last == fail ]]; then (( ${#seg[@]} )) && note+=("so the part after && will not run")
@@ -1199,14 +1342,27 @@ _owl_main() {
           [[ $prev == '||' && $last_before == unknown && $count -gt $i0 ]] && note+=("only if the part before || fails")
         fi
         [[ $prev$w == '|&' ]] && (( ! ${#seg[@]} )) && w='|'                 # |& arrives in two pieces
-        last_before=$last prev=$w seg=() root=; [[ $why ]] && break ;;
+        last_before=$last prev=$w seg=(); [[ $why ]] && break ;;
       *) seg+=("$w") ;;
     esac
   done
+}
+
+_owl_main() {
+  local seg=() args=() flags=() reply=() found=() del=() over=() make=() chg=() ways=() moved=() back=() warn=() note=() blind=() empty=() grave=() top=() old=() new=()
+  local -A kind=() size=() swap=()
+  shopt -u nocasematch                                               # -a and -A are not the same option
+  local w IFS=$' \t\n' mine=                                         # words are still split with your own IFS
+  for w in find stat diff sed tar git lsblk realpath ps pgrep command_not_found_handle; do
+    declare -F "$w" >/dev/null && { mine+=" $w "; unset -f "$w"; }    # look things up with the real tools
+  done
+  local why= what= flat= walk= stay_on= more=0 lines=0 sample= steps=0 frozen= human= last=ok last_before=ok count who= at_end= went= acts=
+  local base_me=$EUID base_as= base_root= base_scrub= base_masked= base_login= base_lost= inner= began=$PWD strayed= depth=0 behind=
+  _owl_walk_line "${OWL_TOK[@]}"
   (( steps > 1 )) && [[ ! $why && ! $went ]] && _owl_merge                # after a cd, the same name can be another file
   _owl_count; (( more && count + ${#note[@]} == 0 )) && [[ ! $why ]] && why="some of these files could not be read"
   (( steps > 1 && count > ${#blind[@]} )) && note+=("each part is judged on your files as they are now")
-  (( more )) && [[ $sudo ]] && note+=("this runs with sudo, so there may be more than I can see")
+  (( more )) && [[ $behind ]] && note+=("this runs with $behind, so there may be more than I can see")
   if (( ${#empty[@]} )) && (( ${#del[@]} + ${#over[@]} + ${#chg[@]} + ${#moved[@]} + ${#warn[@]} )); then warn=("${empty[0]} is empty here" "${warn[@]}"); fi
   _owl_print
   [[ $OWL_PLAIN ]] || printf '=\n'                                     # tells the plugin that nothing broke on the way
@@ -1322,7 +1478,7 @@ base32               4 yes    coreutils
 base64               4 yes    coreutils
 basename             4 yes    coreutils
 basenc               4 yes    coreutils
-bash                 5 no     bash                 bash -c can be read
+bash                 5 partly bash                 bash -c is looked into, and other options and scripts get a line
 bashbug              4 yes    bash
 bg                   4 yes    built-in
 bind                 4 yes    built-in             changes only this shell
@@ -1402,7 +1558,7 @@ csplit               1 no     coreutils
 ctrlaltdel           1 no     util-linux-extra
 ctstat               4 yes    iproute2
 cut                  4 yes    coreutils
-dash                 5 no     dash
+dash                 5 partly dash                 the same as sh
 date                 1 no     coreutils            only -s changes something
 dbus-cleanup-sockets 1 no     dbus-bin
 dbus-daemon          5 no     dbus-daemon
@@ -1847,11 +2003,11 @@ rtcwake              1 no     util-linux
 rtmon                4 yes    iproute2
 rtstat               4 yes    iproute2
 run-parts            5 no     debianutils
-run0                 5 no     systemd              a wrapper
+run0                 5 partly systemd              -g, -i, --machine and --property are declined
 runcon               5 no     coreutils
 runlevel             4 yes    systemd-sysv
 runq                 5 no     exim4-daemon-light*
-runuser              5 no     util-linux
+runuser              5 partly util-linux           -u is declined
 rview                5 no     vim-tiny             an editor opened for reading
 savelog              1 no     debianutils
 scp                  1 no     openssh-client       can replace files on both sides
@@ -1878,7 +2034,7 @@ setterm              1 no     util-linux
 sfdisk               1 no     fdisk                -l and -d only read; --no-act only simulates
 sftp                 1 no     openssh-client       asks for each step; -b reads a list
 sg                   5 no     login
-sh                   5 no     dash                 sh -c can be read
+sh                   5 partly dash                 sh -c is looked into, unless bash may read it in another way
 sha1sum              4 yes    coreutils
 sha224sum            4 yes    coreutils
 sha256sum            4 yes    coreutils
@@ -1914,7 +2070,7 @@ stat                 4 yes    coreutils
 stdbuf               5 no     coreutils
 streamzip            4 yes    perl
 stty                 1 no     coreutils
-su                   5 no     util-linux           a wrapper: su -c
+su                   5 partly util-linux           -m, -p, -g, -G and -w are declined
 sulogin              5 no     util-linux
 sum                  4 yes    coreutils
 suspend              4 yes    built-in
@@ -2099,7 +2255,7 @@ zramctl              1 no     util-linux           only with a size, -f or -r
 cargo                5 no     cargo                building runs build.rs
 createdb             3 no     postgresql-client-common
 curl                 5 no     curl                 -o and -O write a file; piped into a shell it runs code
-doas                 5 partly opendoas             a wrapper: options are declined
+doas                 5 yes    opendoas
 docker               3 no     docker-cli           run, exec and build run other code
 dropdb               3 no     postgresql-client-common
 git                  1 partly git                  clean, reset --hard, checkout --, restore and branch -D
@@ -2116,14 +2272,14 @@ npm                  5 no     npm                  installing can run the packag
 parted               1 no     parted
 patch                2 no     patch                --dry-run changes nothing
 pip                  5 no     python3-pip          installing can run the package's own code
-pkexec               5 no     pkexec               a wrapper
+pkexec               5 yes    pkexec
 podman               3 no     podman               run, exec and build run other code
 psql                 5 no     postgresql-client-common with -c, the statement is in the command
 python               5 no     python3              on Debian the name is python3; python comes from python-is-python3
 redis-cli            5 no     redis-tools          FLUSHALL and DEL lose data
 rsync                2 no     rsync                --dry-run changes nothing, but a remote side needs the network
 sqlite3              5 no     sqlite3              a statement on the command line can be read
-sudo                 5 partly sudo                 a wrapper: options such as -u are declined
+sudo                 5 partly sudo                 -b, -D, -g, -P, -R, -r, -t, -T and -U are declined
 sudoedit             5 no     sudo
 ufw                  2 no     ufw                  has --dry-run
 unzip                1 partly unzip                every option; still to come with 0.6: behind sudo -u and the like; archives with a password, -M, -B, -L, -U, -: and -^ are declined
@@ -2138,6 +2294,143 @@ zstdmt               1 partly zstd                 as zstd, with all cores
 END_OF_THIS_PART
 }
 file_rules() { # folder : one file for each command
+cat > "$1/bash.bash" <<'END_OF_THIS_PART' || return
+# bash: runs a script, or with -c the code after it, which is previewed when no other option is there
+# kind: 5
+# options: -e, -i, -l, -u, -v, -x, --login, --noprofile, --norc, --posix, -o pipefail
+# declined: none
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old; echo x > old/a.log
+# examples:
+#   $ bash -c 'rm a.log'
+#   deletes 1 file (10 B): a.log
+#   $ bash -c 'cd old; rm a.log; touch new'
+#   deletes 1 file (2 B): old/a.log
+#   creates 1 file: old/new
+#   each part is judged on your files as they are now
+#   $ bash -c "rm -rf $nothing/"
+#   $nothing is empty here
+#   this is your entire system
+#   rm refuses to delete / itself
+#   $ bash -c 'x=a.log; rm $x'
+#   no preview: an earlier part of this line sets a variable first
+#   $ bash -c 'rm $1' x a.log
+#   no preview: $1 is only known once it runs
+#   $ bash -c 'aws s3 rm x'
+#   bashowl doesn't know aws, so it can't say what this does
+#   $ bash -c 'cat a.log' > new
+#   creates 1 file: new
+#   $ bash -c 'cat a.log'
+#   $ bash -ec 'rm a.log; rm b.log'
+#   runs this code: rm a.log; rm b.log
+#   $ bash old/a.log
+#   runs old/a.log, and bashowl can't look inside
+#   $ bash
+#   opens bash, and what you type in there decides what changes
+
+_owl_bash() {
+  last=unknown; _owl_plainly "$@" || return
+  _owl_reads || _owl_runs
+}
+
+# ---- What looks into code, for everything that gives some to a shell ----
+
+# Looks into code that another shell would run, as with sudo bash -c '...'. This goes on in a copy of its own, because that shell has neither
+# our variables nor our options, and it may go to another folder. What it finds comes back as: a list's name, how many words, the words.
+_owl_code() { # shell code
+  local r=() i k end before_steps=$steps
+  (( depth < 4 )) || { why="this is too deep inside other commands"; return; }
+  [[ -x $1 || $1 != */* ]] || { _owl_fails "there is no $1"; return; }
+  ran=$2; readarray -d '' -t r < <(_owl_other_shell "$@")
+  [[ ${#r[@]} -gt 0 && ${r[-1]} == done ]] || { why="this took too long, or something went wrong"; return; }
+  for (( i = 0; i < ${#r[@]} - 1; i = end )); do
+    end=$(( i + 2 + r[i+1] )); (( end > i + 2 )) || continue                # an array is slow when it is read back and forth
+    case ${r[i]} in
+      kinds) for (( k = i + 2; k < end; k += 3 )); do kind[${r[k]}]=${r[k+1]} size[${r[k]}]=${r[k+2]}; done ;;
+      why | last | sample | behind | acts) printf -v "${r[i]}" %s "${r[i+2]}" ;;
+      more | lines | steps) printf -v "${r[i]}" %s $(( ${r[i]} + r[i+2] )) ;;
+      *) local -n _into=${r[i]}; _into+=("${r[@]:i+2:r[i+1]}") ;;
+    esac
+  done
+  (( ${#r[@]} && steps > before_steps )) && (( steps-- ))                  # this whole command counts once more at its end
+}
+_owl_meets() { # file : a > or >> has opened it before this code starts. Does the code work on it, too?
+  local p words keys=()
+  [[ $acts ]] || (( m[0] + m[1] + m[2] + m[3] + m[4] > n[0] + n[1] + n[2] + n[3] + n[4] )) || return   # rm x changes nothing when x is not there, but > x makes it
+  if [[ $ran != *["*?[~\$\`"]* && $ran != *"${1##*/}"* && ! $ran =~ (^|[^[:alnum:]_])(cd|find|git)([^[:alnum:]_]|$) ]]; then
+    read -r -d '' -a words <<<"${ran//[\'\";&|()<>]/ }"
+    _owl_once "$1" "${del[@]:n[0]}" "${over[@]:n[1]}" "${make[@]:n[2]}" "${chg[@]:n[3]}" "${moved[@]:n[4]}" "${words[@]}" || return 0
+    for p in "${keys[@]:1}"; do [[ ${keys[0]}/ == "$p"/* ]] && break; p=; done; [[ $p ]] || return
+  fi
+  why="the code may work on $1 too, and the shell opens that first"
+}
+_owl_send() { printf '%s\0' "$1" $(( $# - 1 )) "${@:2}"; }
+_owl_other_shell() { # shell code : runs in the copy
+  local _w _names=() _p
+  del=() over=() make=() chg=() ways=() moved=() back=() warn=() note=() blind=() empty=() grave=() top=() old=() new=() more=0 lines=0 steps=0 acts= prev= last=ok last_before=ok frozen= args=() redir=()
+  base_me=$me base_as=$as base_root=$root base_scrub=$scrub base_masked=$masked base_login=${as:+$login} base_lost=$lost inner=1 began=$PWD; (( depth++ ))
+  _owl_enter "$@" && { reply=(); if bashowl split "$2"; then _owl_walk_line "${reply[@]}"; else why="more than one line is not covered yet"; fi; }
+  [[ $strayed ]] && _owl_anchor 0 0 0 0 0 0 0 0
+  for _p in "${del[@]}" "${over[@]}" "${make[@]}" "${chg[@]}" "${moved[@]}" "${back[@]}"; do [[ ${kind[$_p]} ]] && _names+=("$_p" "${kind[$_p]}" "${size[$_p]}"); done
+  _owl_send kinds "${_names[@]}"
+  for _w in del over make chg ways moved back warn note blind empty grave top old new; do local -n _list=$_w; _owl_send $_w "${_list[@]}"; done
+  for _w in last more lines sample steps behind acts; do _owl_send $_w "${!_w}"; done; [[ $why ]] && _owl_send why "$why"
+  printf 'done\0'
+}
+_owl_enter() { # shell code : takes on the variables and options that this shell would have
+  local w=$1 c=$2 names=() f IFS=:
+  [[ $w == */* ]] || for f in $PATH; do [[ -f ${f:-.}/$w && -x ${f:-.}/$w ]] && { w=${f:-.}/$w; break; }; done; IFS=$' \t\n'
+  if [[ $w -ef $BASH || $w -ef /bin/bash ]]; then w=bash; elif [[ $w -ef /bin/dash || $w -ef /usr/bin/dash ]]; then w=dash; fi
+  case $w:${1##*/} in
+    bash:bash) ;;
+    dash:* | bash:sh) # sh knows less than bash, and reads some of this in another way
+      [[ $c != *@('{'|'['|'?'|'&>'|'>&'[!0-9-]|"$'"|'<<<'|'<('|'>('|'|&'|'~+'|'~-'|'+=')* && ! $c =~ (^|[;&|[:space:]])(time|builtin|source|function|select|coproc|declare|typeset|let|shopt|pushd|popd)([[:space:]]|$) ]] || { why="sh may read this in another way than bash"; return 1; } ;;
+    *) why="bashowl does not know the shell $1"; return 1 ;;
+  esac
+  for w in BASHOPTS SHELLOPTS BASH_ENV POSIXLY_CORRECT; do [[ ! $scrub && ${!w@a} == *x* ]] && { why="$w changes how the other shell works"; return 1; }; done
+  while [[ $c =~ \$\{?[!#]?([A-Za-z_][A-Za-z0-9_]*)(.*)$ ]]; do names+=("${BASH_REMATCH[1]}") c=${BASH_REMATCH[2]}; done
+  for w in $(compgen -A function); do [[ $w == _owl_* || ! $scrub && $(declare -Fp "$w" 2>/dev/null) == 'declare -'*x* ]] || unset -f "$w"; done
+  [[ $scrub ]] && mine=
+  bashowl forget; [[ $lean ]] && unset TMPDIR
+  [[ $2 == *"~-"* || $lost && $2 == *"~+"* ]] && { why="~+ or ~- is only known once it runs"; return 1; }
+  for w in "${names[@]}"; do
+    case $w in
+      HOME) [[ $home ]] && continue ;; PWD) [[ $lost ]] || continue ;; USER | LOGNAME) [[ $scrub && $home ]] && continue ;;
+      PATH | SHELL | TERM | MAIL | UID | EUID | PPID | GROUPS | *RANDOM | SECONDS | EPOCH* | LINENO | SHLVL | OLDPWD | LANG* | LC_* | HOST* | MACHTYPE | OSTYPE | BASH* | OPT* | IFS | PS4 | SUDO_* | DOAS_* | PKEXEC_* | XDG_* | DBUS_* | INVOCATION_ID | DISPLAY | XAUTHORITY) ;;
+      *) [[ $given != *" $w "* ]] || { why="$w is set just for this command"; return 1; }
+         [[ $scrub ]] || { ! grep -qsE "^(export )?$w=" /etc/environment && continue; }
+         reply=(); bashowl expand "\"\$$w\""; [[ ! ${reply[0]} && ! ( $scrub != sudo && $goes ) ]] && ! grep -qsE "^(export )?$w=" /etc/environment && continue
+         why="${scrub:-$outside} may not pass \$$w on"; return 1 ;;
+    esac
+    why="\$$w is only known once it runs"; return 1
+  done
+  empty=(); [[ $scrub ]] && bashowl forget all
+  [[ $home ]] && HOME=$home; [[ $scrub ]] && USER=$login LOGNAME=$login
+  shopt -u dotglob extglob failglob globstar nocaseglob nocasematch nullglob; shopt -s globasciiranges; set +f +C -B
+}
+_owl_anchor() { # where the lists began : a name relative to this folder is written out, because the line goes on in another one
+  local _name _i _p _q _at=("$@") _j=0
+  for _name in del over make chg moved '' '' back; do
+    if [[ $_name ]]; then
+      local -n _list=$_name
+      for (( _i = _at[_j]; _i < ${#_list[@]}; _i++ )); do
+        _p=${_list[_i]} _q=$_p; [[ $_p == /* ]] || _q=${PWD%/}/${_p#./}
+        [[ $whole ]] || _q=${_q#"${from:-$began}"/}; [[ $_q != "$_p" ]] || continue; _list[_i]=$_q; [[ ${kind[$_p]} ]] && kind[$_q]=${kind[$_p]} size[$_q]=${size[$_p]}; [[ ${swap[$_p]} ]] && swap[$_q]=1
+      done
+    fi
+    (( ++_j ))
+  done
+  for _i in "${!args[@]}"; do [[ ${args[_i]} == /* ]] || args[_i]=$PWD/${args[_i]}; done
+}
+
+# In code that runs as somebody else, a wildcard stands for what they can see. Is that what we see too?
+_owl_unseen() { # word
+  local d=. f=("${reply[@]}") ok=; [[ $1 == */* ]] && d=${1%/*} && d=${d:-/}
+  if [[ $d != *[*?[]* ]] && bashowl expand "$d"; then
+    ok=1; for d in "${reply[@]}"; do [[ -d $d ]] || { _owl_hidden "$d/x" && return 1; continue; }; [[ -r $d && -x $d ]] && _owl_may rx "$d" || ok=; done
+  fi
+  reply=("${f[@]}"); [[ $ok ]] || why="bashowl can't see what ${1:0:30} stands for there"; [[ $ok ]]
+}
+END_OF_THIS_PART
 cat > "$1/bunzip2.bash" <<'END_OF_THIS_PART' || return
 # bunzip2: unpacks files that bzip2 made, and puts each in the place of the old one
 # kind: 1
@@ -2285,7 +2578,7 @@ _owl_bzip2() {
     _owl_pack_is "$out" "${k%/*}/${out##*/}"
     if [[ $T && ! $force ]]; then _owl_fails "$out exists, so $cmd leaves it alone"; continue
     elif [[ $T == d ]]; then why="$out is a folder, and $cmd deletes it if it is empty"; return
-    elif [[ $T && $T != new && ! -r $out ]]; then _owl_fails "$cmd cannot replace $out"; continue; fi
+    elif [[ $T && $T != new ]] && ! _owl_may r "$out"; then _owl_fails "$cmd cannot replace $out"; continue; fi
     [[ ! $force && ${hard[$p]} ]] && { _owl_fails "$p has a second name, and $cmd skips such files without -f"; continue; }
     _owl_pack_put || return
   done
@@ -2451,7 +2744,7 @@ _owl_walk() {
     if (( ++count > BASHOWL_LIMIT )); then more=1; [[ $last == fail ]] || last=maybe; break; fi
     top= link=; if [[ $d == 0 ]]; then top=1 skip= ; (( k++ )); elif [[ $skip && $p == "${skip%/}"/* ]]; then continue; fi
     [[ $t != l && ( $top || $follow == L ) && -L $p ]] && link=1
-    if [[ $t == f && ! $link && ${like[$m,$u,$g]} && ! ${been[$ino]} ]] && [[ -w $p || ${like[$m,$u,$g]} == - ]]; then
+    if [[ $t == f && ! $link && ${like[$m,$u,$g]} && ! ${been[$ino]} ]] && { [[ ${like[$m,$u,$g]} == - ]] || _owl_may w "$p"; }; then
       if [[ ! ${shut[*]} ]]; then
         been[$ino]=1; [[ ${like[$m,$u,$g]} == - ]] || { chg+=("$p") ways+=("${like[$m,$u,$g]}") kind[$p]=f size[$p]=$s; }
         continue
@@ -2504,7 +2797,7 @@ _owl_chmod_one() {
     been[$ino]=1; [[ $link ]] || (( new & 06000 )) || { like[$sig]=-; (( new != m )) && like[$sig]=$what; }
   fi
   [[ $t == d ]] || return
-  w=; if (( ! me )); then [[ $rec && ( $EUID -ne 0 ) && ! ( -r $p && -x $p ) ]] && more=1; return; fi
+  w=; if (( ! me )); then [[ $rec && ! ( -r $p && -x $p ) ]] && more=1; return; fi
   if [[ $u == "$me" ]]; then
     (( new & 0100 )) || { if [[ $top ]]; then w=${real[k]}; else w=$(realpath -- "$p"); fi; shut[${w:-/}]=$p; w=1; }
     (( new & 0400 )) || w=2
@@ -2512,7 +2805,8 @@ _owl_chmod_one() {
     if [[ $w ]]; then
       skip=$p; [[ $w == 1 ]] && _owl_empty "$p" || _owl_fails "$( (( new != old )) && echo "this closes $p to you too, so" || echo "$p is closed to you, so") chmod cannot go inside"
     elif [[ ! -r $p || ! -x $p ]]; then more=1; fi                          # it opens by then, but for now nobody can look inside
-  elif [[ $rec && ! ( -r $p && -x $p ) ]]; then skip=$p; _owl_fails "you may not look inside $p"; fi
+  elif [[ $rec ]] && ! _owl_may rx "$p"; then skip=$p; _owl_fails "you may not look inside $p"
+  elif [[ $rec && ! ( -r $p && -x $p ) ]]; then more=1; fi
 }
 _owl_through() { # path : does it lead through a folder that is closed by then, by way of a link or ..?
   local d=$1 f
@@ -2522,9 +2816,9 @@ _owl_through() { # path : does it lead through a folder that is closed by then, 
   return 1
 }
 _owl_stuck() { # something you could change, but not written to either: a read-only disk, or a file locked with chattr
-  [[ ! -w $p && $t != l ]] && (( EUID == 0 || u == EUID && m & 0200 )) && why="$p cannot be changed: its disk is read-only, or the file is locked"
+  [[ $t != l ]] && (( me == 0 || u == me && m & 0200 )) && ! _owl_may w "$p" && why="$p cannot be changed: its disk is read-only, or the file is locked"
 }
-_owl_member() { [[ $groups ]] || groups=" $(command id -G) "; [[ $groups == *" $1 "* ]]; }   # are you in this group?
+_owl_member() { [[ $groups ]] || _owl_groups; [[ $groups == *" $1 "* ]]; }   # are you in this group?
 _owl_can() { # the number of a right, from capabilities(7). Has root got it? 0 yes, 1 only for what belongs to its container, 2 no
   local k v w
   while read -r k v; do [[ $k == CapBnd: ]] && break; done 2>/dev/null </proc/self/status
@@ -2542,9 +2836,8 @@ _owl_others() { # how many files belong to others
 
 _owl_chmod() {
   needs=checked what='permissions on'
-  local w open= mode= modeopt= only= opts words=() mc=() rec= follow=H here=$PWD groups= theirs=0 their= odd= me=$EUID mask=$(( 8#$(umask) )) order=() ino old
+  local w open= mode= modeopt= only= opts words=() mc=() rec= follow=H here=$PWD groups= theirs=0 their= odd= mask order=() ino old
   local -A val=() shut=() now=() done=() same=() odds=() first=() path=()
-  [[ $root ]] && me=0 mask=$(( mask | 022 ))                                # sudo adds 022 to the umask
   _owl_all "$@" || return
   for w in "${reply[@]}"; do                                               # the mode is the first name, or something like -x anywhere
     if [[ ! $only && $w == -?* && $w != -- && $w != *[!-+=,ugoarwxXst0-7]* ]]; then modeopt=1 mode+=${mode:+,}$w
@@ -2564,7 +2857,7 @@ _owl_chmod() {
     _owl_mode "$mode" || { _owl_fails "${mode:-an empty word} is not a mode, so chmod will refuse"; return; }
   fi
   (( ${#args[@]} )) || { last=fail; return; }
-  w=${opts//[!hD]/}; w=${w: -1}; opts=${opts//[hD]/}$w; w=${opts//[!HLP]/}    # the last one counts
+  _owl_umask_for || return; w=${opts//[!hD]/}; w=${w: -1}; opts=${opts//[hD]/}$w; w=${opts//[!HLP]/}    # the last one counts
   if [[ $opts == *R* ]]; then
     rec=-noleaf; follow=${w: -1}; follow=${follow:-H}
     [[ $follow == P && $opts == *D* ]] && { _owl_fails "chmod -R --dereference needs -H or -L"; return; }
@@ -2657,10 +2950,11 @@ _owl_owner() {
 
 _owl_chown_one() {
   local nu ng drop=
-  if [[ $rec && $t == d ]] && ! [[ -r $p && -x $p ]]; then
-    if (( ! me )); then (( EUID )) && more=1
+  if [[ $rec && $t == d ]] && ! { [[ -r $p && -x $p ]] && _owl_may rx "$p"; }; then
+    if (( ! me )); then more=1
+    elif _owl_may rx "$p"; then more=1
     else
-      skip=$p; if [[ -r $p ]]; then _owl_empty "$p" || _owl_fails "you may not look inside $p"; else _owl_fails "you may not look inside $p"; return; fi
+      skip=$p; if _owl_may r "$p"; then _owl_empty "$p" || _owl_fails "you may not look inside $p"; else _owl_fails "you may not look inside $p"; return; fi
     fi
   fi
   [[ $link && $opts == *h* ]] && { why="$p is a link, and -h with -$follow is not covered yet"; return; }
@@ -2688,9 +2982,8 @@ _owl_chown_one() {
 
 _owl_change_owner() { # for chown, and for chgrp with group set
   _owl_load chmod || return; needs=checked
-  local w opts uid= gid= from= from_u= from_g= rec= follow=P groups= theirs=0 their= gives=0 dropped=0 drops= me=$EUID
+  local w opts uid= gid= from= from_u= from_g= rec= follow=P groups= theirs=0 their= gives=0 dropped=0 drops=
   local -A val=()
-  [[ $root ]] && me=0
   _owl_all "$@" && _owl_options cvfhRHLP "recursive/R changes/c verbose/v silent/f quiet/f dereference/D no-dereference/h preserve-root/p no-preserve-root/n reference/r: from/F:" "${reply[@]}" || return
   _owl_twice F && return
   if [[ $group && $opts == *F* && $(LC_ALL=C command chgrp --help 2>/dev/null) != *--from=* ]]; then
@@ -2792,16 +3085,57 @@ _owl_cp() {
     P/no-dereference p/ /preserve:: /no-preserve: /parents /path rR/recursive /reflink:: /remove-destination /sparse: /strip-trailing-slashes
     s/symbolic-link S:/suffix: t:/target-directory: T/no-target-directory u/update:: v/verbose /keep-directory-symlink x/one-file-system
     Z/context::' "$@" || return
-  local lead= compare= copy_contents= mounted= mounts=(); _owl_has '' copy-contents && copy_contents=1
+  local lead= compare= copy_contents= mounted= mounts=() keeps= foreign= p; _owl_has '' copy-contents && copy_contents=1
   _owl_has '' context && [[ -e /sys/fs/selinux/enforce && "${flags[*]}" == *--context=* ]] && { why="--context is not covered yet"; return; }
   _owl_place cp
-  [[ ! $why && ! $root ]] && (( EUID )) && ! _owl_has '' attributes-only && ! _owl_keeps_mode && _owl_loses_rights
+  [[ $keeps && ! $why ]] && (( me )) && for p in "${over[@]:n[1]}"; do      # a file that is written into keeps its owner, and only that one may do the rest
+    [[ ! ${swap[$p]} ]] && ! _owl_owns "$p" && _owl_may w "$p" && { foreign=$p; break; }
+  done
+  [[ $foreign ]] && _owl_fails "$foreign belongs to someone else, so cp can't keep the permissions or dates there"
+  [[ ! $why ]] && (( me )) && ! _owl_has '' attributes-only && ! _owl_keeps_mode && _owl_loses_rights
 }
 _owl_keeps_mode() { # do the copies get the permissions of the sources?
   local f keep=; for f in "${flags[@]}"; do
     case $f in --archive | -p | --preserve) keep=1 ;; --preserve=*) [[ $f == *[=,]@(m|a)* ]] && keep=1 ;; --no-preserve=*) [[ $f == *[=,]@(m|a)* ]] && keep= ;; esac
   done; [[ $keep ]]
 }
+END_OF_THIS_PART
+cat > "$1/dash.bash" <<'END_OF_THIS_PART' || return
+# dash: the same as bash -c, but it knows less than bash. What the two may read in another way gets no preview
+# kind: 5
+# options: -e, -i, -u, -v, -x
+# declined: none
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old; echo x > old/a.log
+# examples:
+#   $ dash -c 'rm a.log'
+#   deletes 1 file (10 B): a.log
+#   $ dash -c 'cd old; rm a.log; touch new'
+#   deletes 1 file (2 B): old/a.log
+#   creates 1 file: old/new
+#   each part is judged on your files as they are now
+#   $ dash -c "rm -rf $nothing/"
+#   $nothing is empty here
+#   this is your entire system
+#   rm refuses to delete / itself
+#   $ dash -c 'rm {a,b}.log'
+#   no preview: sh may read this in another way than bash
+#   $ dash -c 'x=a.log; rm $x'
+#   no preview: an earlier part of this line sets a variable first
+#   $ dash -c 'rm $1' x a.log
+#   no preview: $1 is only known once it runs
+#   $ dash -c 'aws s3 rm x'
+#   bashowl doesn't know aws, so it can't say what this does
+#   $ dash -c 'cat a.log' > new
+#   creates 1 file: new
+#   $ dash -c 'cat a.log'
+#   $ dash -ec 'rm a.log; rm b.log'
+#   runs this code: rm a.log; rm b.log
+#   $ dash old/a.log
+#   runs old/a.log, and bashowl can't look inside
+#   $ dash
+#   opens dash, and what you type in there decides what changes
+
+_owl_dash() { _owl_load bash && _owl_bash "$@"; }
 END_OF_THIS_PART
 cat > "$1/dd.bash" <<'END_OF_THIS_PART' || return
 # dd: copies a file or a disk, block by block
@@ -2840,7 +3174,7 @@ _owl_dd() {
   done
   args=(${to:+"$to"} ${from:+"$from"})
   [[ $from && ! -e $from ]] && { _owl_missing "$from"; return; }
-  [[ $from && ! -r $from && ! $root ]] && { _owl_fails "you may not read $from, so dd will stop"; return; }
+  [[ $from ]] && ! _owl_may r "$from" && { _owl_fails "you may not read $from, so dd will stop"; return; }
   [[ $to ]] || { [[ $sync ]] && last=maybe; [[ -d $from && ! $none ]] && last=fail; return 0; }
   if [[ -L $to ]]; then [[ -e $to ]] || { why="$to is a broken link"; return; }; to=$(realpath -- "$to"); to=${to#"$PWD"/}; fi
   if [[ -b $to ]]; then i=($(lsblk -dno SIZE,MODEL -- "$to" 2>/dev/null)); warn+=("writes over the disk $to (${i[*]:-size unknown})")
@@ -2852,6 +3186,40 @@ _owl_dd() {
   elif [[ $to != */* || -d ${to%/*}/ ]]; then make+=("$to")
   else _owl_fails "there is no folder ${to%/*}, so dd will stop"; fi
   [[ -d $from && ! $none ]] && _owl_fails "$from is a folder, so dd has nothing to copy"
+}
+END_OF_THIS_PART
+cat > "$1/doas.bash" <<'END_OF_THIS_PART' || return
+# doas: runs a command as root, or as another user
+# kind: 5
+# options: -L, -n, -s, -u root, -C /etc/doas.conf
+# declined: none
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old; echo x > old/a.log
+# examples:
+#   $ doas mkdir /new-folder
+#   creates 1 folder: /new-folder
+#   $ doas rm a.log
+#   deletes 1 file (10 B): a.log
+#   $ doas -u nosuchuser rm a.log
+#   there is no user nosuchuser
+#   $ doas -s
+#   opens a shell as root, and what you type in there decides what changes
+#   $ doas sh -c 'rm *.log'
+#   deletes 2 files (21 B): a.log  b.log
+#   $ doas bash -c 'rm $1' x a.log
+#   no preview: $1 is only known once it runs
+#   $ doas rm -z a.log
+#   rm stops with an error: it does not know -z
+#   $ doas nofile
+#   bashowl doesn't know nofile, so it can't say what this does
+#   $ doas
+#   $ doas cat a.log
+
+_owl_doas() {
+  [[ ! $rule ]] || { _owl_blind "no preview for $cmd written like this yet"; last=unknown; return; }
+  _owl_lead +C:Lnsu: '' || { _owl_ended; return; }
+  [[ $opts == *[CL]* ]] && { ended=unknown rest=(); return 0; }
+  [[ $opts == *s* ]] && rest=(); user=${val[u]-root}
+  return 0
 }
 END_OF_THIS_PART
 cat > "$1/find.bash" <<'END_OF_THIS_PART' || return
@@ -2986,7 +3354,8 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
       list+=("$p")
     done
     (( ${#list[@]} || ! ${#roots[@]} )) || return 0; roots=("${list[@]}")
-    command timeout --foreground 0.2 find "${lead[@]}" "${roots[@]}" "${run[@]}" &>/dev/null </dev/null; case $? in 0) ;; 124) last=unknown ;; *) last=fail ;; esac; return
+    command timeout --foreground 0.2 find "${lead[@]}" "${roots[@]}" "${run[@]}" &>/dev/null </dev/null; case $? in 0) ;; 124) last=unknown ;; *) last=fail ;; esac
+    (( me == EUID )) || [[ $me$last == 0ok ]] || last=maybe; return        # they may not open the same folders as you
   fi
 
   args=("${roots[@]:-.}")
@@ -2994,6 +3363,7 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
   [[ $mix && $empty_now ]] && bad='-empty with "or" or "not", together with'; [[ $quit && $empty_now ]] && bad='-empty and -quit together with'; [[ $quit && $late ]] && bad='a test and -quit after'
   [[ $hard_late && $mix$quit ]] && hard=1; [[ $mix && $xl ]] && links_matter=-xtype
   [[ $able && ( $mix || ! $only_files ) ]] && links_matter=$able
+  [[ $able ]] && (( me != EUID )) && bad="$able asks about ${login:-root} here, and that with"
   [[ $bad ]] && { why="$bad -delete is not covered yet"; return; }
   for p in "${roots[@]}"; do [[ -e $p || -L $p ]] || _owl_missing "$p"; done; [[ $why ]] && return; [[ $ends && $last == fail ]] && last=maybe    # -quit may come before the missing one
   _owl_real "${args[@]}" || return
@@ -3007,7 +3377,7 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
     done; done
   fi
   while IFS=$'\t' read -r -d '' t s n p; do
-    [[ $p ]] || { more=1 last=fail; continue; }
+    [[ $p ]] || { more=1 last=fail; (( me == EUID )) || last=maybe; continue; }     # whoever runs it may see more
     (( ${#list[@]} >= BASHOWL_LIMIT )) && { more=1; break; }
     [[ $p == . || ${is[/$p]} ]] && continue; is[/$p]=1
     [[ $hard && ( $t == d || $n != 1 ) ]] && { why="-links counts $p differently once other names of it are gone"; return; }
@@ -3096,6 +3466,7 @@ _owl_git() {
   local plain=() unsure=; _owl_plainly "$@" || return; last=unknown
   if [[ $1 != clean ]] && _owl_reads; then return; fi
   local g=(git -c core.fsmonitor=false -c core.pager=cat -c core.quotepath=false) sub=$1 a b p k=(); shift
+  (( me == EUID )) || [[ $outside$behind == sudosudo && ! $as && ! $inner ]] || { why="git may refuse a folder that belongs to someone else"; return; }
   last=unknown needs=folder unnamed=1                                # git decides by itself which files it changes
   [[ $sub == @(clean|reset|checkout|restore|branch) ]] || { _owl_git_blind "$@"; return; }
   _owl_words "$@" || return; local -x GIT_OPTIONAL_LOCKS=0 LC_ALL=C      # C: git's messages are translated otherwise
@@ -3353,6 +3724,7 @@ _owl_pack_start() { # looks up the names in args, in one go, and with recurse wh
   for p in "${args[@]}"; do [[ $p == - ]] && { (( ${#args[@]} > 1 )) && why="- among other names is not covered yet"; args=(); _owl_pack_input; return 1; }; done
   _owl_once "${args[@]}" || return
   if [[ $recurse ]]; then
+    [[ $force ]] && (( ${#args[@]} > 1 )) && { _owl_pack_apart || return; }
     for i in "${!args[@]}"; do
       p=${args[i]}
       if [[ -d $p && ( ! -L $p || $force ) && ${#a[@]} -lt 500 ]]; then
@@ -3372,6 +3744,14 @@ _owl_pack_start() { # looks up the names in args, in one go, and with recurse wh
   readarray -t r < <(stat -c %h -- "${f[@]}" 2>/dev/null)
   (( ${#r[@]} == ${#f[@]} )) || { why="these files could not be looked up"; return 1; }
   for i in "${!r[@]}"; do [[ ${r[i]} == 1 ]] || hard[${f[i]}]=1; done
+}
+_owl_pack_apart() { # with -r and -f it also goes through links to folders, so two names can lead to the same files
+  local p i k; for i in "${!args[@]}"; do
+    p=${args[i]}; [[ -L ${p%"${p##*[!/]}"} && -d $p ]] || continue; p=$(realpath -- "$p")
+    for k in "${!args[@]}"; do
+      [[ $i == "$k" || $p/ != "${keys[k]}"/* && ${keys[k]}/ != "$p"/* && ! ${args[k]} -ef $p ]] || { why="${args[i]} and ${args[k]} lead to the same files"; return 1; }
+    done
+  done
 }
 _owl_pack_screen() { # does its output go to the screen?
   local i; [[ $sep == '|'* && $sep != '||' ]] && return 1
@@ -3393,9 +3773,8 @@ _owl_pack_source() { # goes-through-links quiet-about-links : can it read p, a r
   esac
   if [[ -d $q ]]; then _owl_fails "$p is a folder, so $cmd skips it"; return 1
   elif [[ ! -f $q ]]; then _owl_fails "$p is not a regular file, so $cmd skips it"; return 1
-  elif [[ ! -r $q ]]; then
-    if [[ ! $root ]]; then _owl_fails "you may not read $p"; return 1; elif [[ $un ]]; then why="you may not read $p, so I cannot look inside"; return 1; fi
   fi
+  _owl_read "$p"; case $? in 1) _owl_fails "you may not read $p"; return 1 ;; 2) [[ ! $un ]] || { why="you may not read $p, so I cannot look inside"; return 1; } ;; esac
   file=$q
 }
 _owl_pack_plain() { # what-else : most skip a file with a second name, and one with the sticky bit
@@ -3453,8 +3832,8 @@ _owl_pack_reads() { # tool options... : it only writes to the screen or a pipe. 
     if [[ $recurse && -d $p || $1 == zstd* && -L $p && ! $force ]]; then last=maybe; return
     elif [[ ! -e $p ]]; then _owl_missing "$p"; return
     elif [[ -d $p ]]; then _owl_fails "$p is a folder, so $cmd skips it"; return
-    elif [[ ! -f $p || ! -r $p && $root ]]; then last=maybe; return
-    elif [[ ! -r $p ]]; then _owl_fails "you may not read $p"; return
+    elif [[ ! -f $p ]] || { [[ ! -r $p ]] && _owl_may r "$p"; }; then last=maybe; return
+    elif ! _owl_may r "$p"; then _owl_fails "you may not read $p"; return
     elif [[ $1 == bzip2 && ! $un && $p == *@(.bz2|.bz|.tbz2|.tbz) ]]; then _owl_fails "$p already ends in .${p##*.}, so $cmd refuses"; return; fi
     [[ $only == c && -L $p ]] && a[i]=$(realpath -- "$p")
   done
@@ -3517,7 +3896,7 @@ cat > "$1/install.bash" <<'END_OF_THIS_PART' || return
 _owl_install() {
   _owl_load mv && _owl_getopt 'b/backup:: c/ C/compare /debug d/directory D/ g:/group: m:/mode: o:/owner: p/preserve-timestamps /preserve-context s/strip
     /strip-program: S:/suffix: t:/target-directory: T/no-target-directory v/verbose Z/context::' "$@" || return
-  local lead= compare= copy_contents= folders= cut= f v perm mode=755 group= owner= x other= verb=install
+  local lead= compare= copy_contents= folders= cut= f v perm mode=755 group= owner= groups x other= verb=install
   for f in "${flags[@]}"; do
     v=${f#*=}
     case $f in
@@ -3532,10 +3911,10 @@ _owl_install() {
   elif [[ $mode =~ ^[ugoa]*([-+=]([rwxXst]*|[ugo]))+(,[ugoa]*([-+=]([rwxXst]*|[ugo]))+)*$ ]]; then mode=
   else _owl_fails "$mode is not a mode, so install will refuse"; return; fi
   if [[ $owner && $owner != *[!0-9]* ]]; then x=$owner; elif [[ $owner ]]; then x=$(id -u -- "$owner" 2>/dev/null) || { _owl_fails "there is no user $owner"; return; }; fi
-  [[ $owner && $x != "$EUID" ]] && other=$owner
+  [[ $owner && $x != "$me" ]] && other=$owner
   perm=$mode                                                             # _owl_place has a mode of its own
   if [[ $group && $group != *[!0-9]* ]]; then x=$group; elif [[ $group ]]; then x=$(getent group "$group" 2>/dev/null) || { _owl_fails "there is no group $group"; return; }; x=${x#*:*:} x=${x%%:*}; fi
-  [[ $group && " $(id -G) " != *" $x "* ]] && other=$group
+  _owl_groups; [[ $group && $groups != *" $x "* ]] && other=$group
   if [[ $folders ]]; then
     [[ $cut ]] && { _owl_fails "-d and -s do not go together"; return; }
     _owl_has '' target-directory && { _owl_fails "-d and -t do not go together"; return; }
@@ -3551,14 +3930,14 @@ _owl_install() {
     command -v strip >/dev/null || { why="-s needs strip, which is not installed"; return; }
   fi
   _owl_place install; [[ $why || ! $mode ]] || (( 8#$mode & 06000 )) || _owl_loses_rights
-  [[ $other && ! $root && ! $why ]] && (( EUID && ${#over[@]} + ${#make[@]} > n[1] + n[2] )) && _owl_fails "only root may give files to $other, so install ends with an error"
+  [[ $other && ! $why ]] && (( me && ${#over[@]} + ${#make[@]} > n[1] + n[2] )) && _owl_fails "only root may give files to $other, so install ends with an error"
 }
 _owl_install_folders() {
   local p d f x i have want real closes=; local -A built=() shut=()
   _owl_has '' no-target-directory && (( ${#args[@]} > 2 )) && { _owl_fails "install -T takes two names"; return; }
   needs=owner; (( ${#args[@]} )) || { last=fail; return; }
-  [[ $other && ! $root ]] && (( EUID )) && { why="only root may give folders to $other"; return; }
-  [[ $root ]] || (( ! EUID )) || { if [[ $mode ]]; then (( (8#$mode & 0300) == 0300 )); else [[ ,${flags[*]##*--mode=} =~ ,[ua]+[=+][rsX]*w[rsX]*x ]]; fi || closes=1; }
+  [[ $other ]] && (( me )) && { why="only root may give folders to $other"; return; }
+  (( ! me )) || { if [[ $mode ]]; then (( (8#$mode & 0300) == 0300 )); else [[ ,${flags[*]##*--mode=} =~ ,[ua]+[=+][rsX]*w[rsX]*x ]]; fi || closes=1; }
   for p in "${args[@]}"; do
     d=${p%"${p##*[!/]}"}; d=${d:-${p:0:1}}
     [[ $d ]] || { _owl_missing "$p"; continue; }
@@ -3588,7 +3967,7 @@ _owl_identical() { # source target : does install -C leave it alone?
   [[ ${a%% *} == "$(stat -L -c %s -- "$1")" ]] || return
   [[ $perm ]] || { why="-C with a mode in letters is not covered yet"; return 1; }
   [[ $owner$group ]] && { why="-C with -o or -g is not covered yet"; return 1; }
-  [[ $root ]] && { why="-C with sudo is not covered yet"; return 1; }
+  [[ $root || $as ]] && { why="-C with ${behind:-sudo} is not covered yet"; return 1; }
   printf -v p %o $(( 8#$perm ))
   [[ ${a#* } == "$p $UID $(id -rg)" && ${#p} -le 3 && $(stat -L -c %a -- "$1") != ???? ]] || return
   [[ -r $1 && -r $2 ]] || return
@@ -3642,7 +4021,7 @@ _owl_kill() {
   for p in "${t[@]}"; do
     i=($(ps -o etime=,rss=,comm= -p "$p" 2>/dev/null)); (( ${#i[@]} )) || { _owl_fails "there is no process $p"; continue; }
     warn+=("$verb ${i[*]:2} (running ${i[0]}, $(( (i[1] + 512) / 1024 )) MB)")
-    builtin kill -0 "$p" 2>/dev/null || [[ $root ]] || note+=("it belongs to another user, so this needs sudo")
+    if (( me == EUID )); then builtin kill -0 "$p" 2>/dev/null; else (( ! me )) || [[ $(stat -c %u "/proc/$p" 2>/dev/null) == "$me" ]]; fi || note+=("it belongs to another user, so $( [[ $as ]] && echo "$login may not do this" || echo "this needs sudo")")
   done
 }
 END_OF_THIS_PART
@@ -3731,7 +4110,7 @@ _owl_ln() {
       --relative) rel=1 ;; --symbolic) sym=1 ;; --no-target-directory) alone=1 ;;
       --target-directory=*)
         (( ${#tdir[@]} )) && { _owl_fails "only one -t is allowed"; return; }
-        tdir=("${f#*=}"); [[ -d $tdir ]] || { _owl_fails "${tdir:-an empty name} is not a folder, so ln will refuse"; return; } ;;
+        tdir=("${f#*=}"); [[ -d $tdir ]] || { _owl_hidden "$tdir" || _owl_fails "${tdir:-an empty name} is not a folder, so ln will refuse"; return; } ;;
     esac
   done
   (( ${#args[@]} )) || { last=fail; return; }
@@ -3745,10 +4124,10 @@ _owl_ln() {
     dest=${args[-1]}; unset 'src[-1]'
     [[ -d $dest && ! $alone && ! ( $same && -L $dest ) ]] && into=1
   fi
-  [[ $into && $same && -L $dest ]] || [[ ! $into && ${#src[@]} -gt 1 ]] && { _owl_fails "$dest is not a folder, so ln will refuse"; return; }
+  [[ $into && $same && -L $dest ]] || [[ ! $into && ${#src[@]} -gt 1 ]] && { _owl_hidden "$dest" || _owl_fails "$dest is not a folder, so ln will refuse"; return; }
   if [[ ! $into ]]; then
-    [[ $dest == */ || ! $dest ]] && { _owl_fails "${dest:-an empty name} is not a folder, so ln will refuse"; return; }
-    [[ $dest == */* && ! -d ${dest%/*}/ ]] && { _owl_fails "there is no folder ${dest%/*}, so ln will refuse"; return; }
+    [[ $dest == */ || ! $dest ]] && { _owl_hidden "$dest" || _owl_fails "${dest:-an empty name} is not a folder, so ln will refuse"; return; }
+    [[ $dest == */* && ! -d ${dest%/*}/ ]] && { _owl_hidden "${dest%/*}" || _owl_fails "there is no folder ${dest%/*}, so ln will refuse"; return; }
   fi
   many=${#src[@]}; (( many > 1 )) && { _owl_once "${src[@]}" "$dest/." || return; real_src=("${keys[@]}"); }
   for s in "${src[@]}"; do
@@ -3772,7 +4151,7 @@ _owl_ln() {
         _owl_once "$to" "$t" || return
         if (( ${#reply[@]} == 1 )); then
           if [[ $bak ]]; then [[ $sym ]]; else [[ $inter ]]; fi || { _owl_fails "$s and $t are the same file"; continue; }
-          [[ ! $sym ]] && { asks=$inter; [[ $root || -w $d ]] || _owl_fails "you may not change what is in $d"; continue; }
+          [[ ! $sym ]] && { asks=$inter; _owl_may w "$d" || _owl_fails "you may not change what is in $d"; continue; }
         elif [[ $sym && $force && ! $bak && $(stat -L -c %h -- "$to") == 1 ]]; then _owl_fails "$s and $t are the same file"; continue
         elif [[ ! $sym && ( ! -L $s || $logical ) && ! $bak ]]; then note+=("$t is $s already"); asks=$inter; continue
         elif [[ ! $sym && -L $s && ! $logical && "$(stat -c %d:%i -- "$s")" == "$(stat -c %d:%i -- "$t")" ]]; then why="$s and $t are one link with two names"; return; fi
@@ -3890,15 +4269,16 @@ cat > "$1/mkdir.bash" <<'END_OF_THIS_PART' || return
 
 _owl_mkdir() {
   _owl_load chmod || return
-  local a t c w x f i=-1 n new made=0 bits parents opts path=() rest mc=(); local -A val=() done=(); local real=()
+  local mask a t c w x f i=-1 n new made=0 bits parents opts path=() rest mc=(); local -A val=() done=(); local real=()
   _owl_all "$@" && _owl_options pvZm: 'parents/p verbose/v mode/m: context/Z::' "${reply[@]}" || return
   [[ ${val[Z]} ]] && { why="--context=${val[Z]} is not covered yet"; return; }
   (( ${#args[@]} )) || { last=fail; return; }
-  bits=$(( 0777 & ~8#$(umask) )) parents=$(( bits | 0300 ))
+  [[ $opts == *m* ]] || _owl_umask_for
   if [[ $opts == *m* ]]; then
     _owl_mode "${val[m]}" || { _owl_fails "${val[m]:-an empty word} is not a mode, so mkdir will refuse"; return; }
-    _owl_adjust 511 1 $(( 8#$(umask) )); bits=$new
+    _owl_umask_for || return; _owl_adjust 511 1 $mask; bits=$new
   fi
+  bits=${bits:-$(( 0777 & ~mask ))} parents=$(( 0777 & ~mask | 0300 ))
   _owl_enough; _owl_real "${args[@]}" || return
   for a in "${args[@]}"; do
     (( i++ )); [[ $a ]] || { _owl_fails "a folder needs a name"; continue; }
@@ -3913,7 +4293,7 @@ _owl_mkdir() {
     for (( x = 0; x < ${#path[@]}; x++ )); do
       c=${path[x]}; [[ $c ]] || continue
       [[ -d $f$c/ ]] && { f+=$c/; continue; }
-      if [[ $c == . && ! $root ]] && (( EUID )); then                       # new/. needs to go into a folder that this command made with -m
+      if [[ $c == . ]] && (( me )); then                       # new/. needs to go into a folder that this command made with -m
         w=${real[i]}; for rest in "${path[@]:x+1}"; do [[ $rest && $rest != @(.|..) ]] && w=${w%/*}; done
         t=${done[$w]}; [[ $t ]] && (( ! (t & 0100) )) && { _owl_fails "you may not look inside ${f%/} by then"; break; }
       fi
@@ -3925,7 +4305,7 @@ _owl_mkdir() {
       done
       if [[ ! ${done[$w]} ]]; then
         (( x < ${#path[@]} - 1 )) && [[ $opts != *p* ]] && { _owl_fails "there is no folder $f$c"; break; }
-        t=${w%/*}; t=${done[$t]}; if [[ $t && ! $root ]] && (( EUID && (t & 0300) != 0300 )); then _owl_fails "you may not change what is in ${f%/} by then"; break; fi
+        t=${w%/*}; t=${done[$t]}; if [[ $t ]] && (( me && (t & 0300) != 0300 )); then _owl_fails "you may not change what is in ${f%/} by then"; break; fi
         [[ $c == *[*?]* ]] && note+=("nothing matches $c, so that becomes the name")
         make+=("$f$c") kind[$f$c]=d n=1
         if (( x < ${#path[@]} - 1 )); then done[$w]=$parents; else done[$w]=$((bits | 01000000)); fi
@@ -3986,7 +4366,7 @@ _owl_new() {
 _owl_new_mode() { # the mode after -m, for a file
   local new mc=(); [[ $opts == *m* ]] || return 0
   _owl_mode "${val[m]}" || { _owl_fails "${val[m]:-an empty word} is not a mode, so $cmd will refuse"; return 1; }
-  _owl_adjust 438 0 $(( 8#$(umask) )); (( new <= 0777 )) || { _owl_fails "$cmd takes only r, w and x in a mode"; return 1; }
+  _owl_umask_for || return; _owl_adjust 438 0 $mask; (( new <= 0777 )) || { _owl_fails "$cmd takes only r, w and x in a mode"; return 1; }
 }
 
 _owl_mkfifo() {
@@ -4052,7 +4432,7 @@ _owl_mknod() {
   fi
   n=${#make[@]}; _owl_new "${args[0]}"; [[ $why || ${args[1]} == p* ]] && return
   (( ${#make[@]} > n )) || return 0
-  if (( EUID )) && [[ ! $root ]]; then make=("${make[@]:0:n}"); _owl_fails "only root may make a device"; return; fi
+  if (( me )); then make=("${make[@]:0:n}"); _owl_fails "only root may make a device"; return; fi
   _owl_can 27; case $? in
     1) why="in a container like this one, root may not be allowed to make a device"; return ;;
     2) make=("${make[@]:0:n}"); _owl_fails "in this container, not even root may make a device"; return ;;
@@ -4129,7 +4509,7 @@ _owl_mktemp() { # the letters that take the place of the last Xs are random, so 
     [[ $t != /* ]] || { _owl_fails "with a folder for it, the name may not start with /"; return; }
     d=${val[p]:-$tmp}
   else d=; fi
-  [[ $sudo && $set && $opts == *[pt]* && ( $opts == *t* || ! ${val[p]} ) ]] && { why="sudo may leave TMPDIR out"; return; }
+  [[ $scrub && $set && $opts == *[pt]* && ( $opts == *t* || ! ${val[p]} ) ]] && { why="$scrub may leave TMPDIR out"; return; }
   [[ $d ]] && t=${d%/}/$t
   [[ $opts == *u* ]] && return                                             # only prints a name
   f=$t$suffix
@@ -4201,24 +4581,24 @@ cat > "$1/mv.bash" <<'END_OF_THIS_PART' || return
 # mv, cp and install share what follows. It goes through the same questions in the same order as copy_internal() in coreutils.
 _owl_place() { # mv|cp|install : reads the options in flags, and works out where each source lands
   local verb=$1 n=${#args[@]} s bare t f v w i dest base dir into= src keys=() real_src=() at=0 k here odd= asks= left= intree= bk
-  local exact= rec= deref= never= links= force= mode= inter= keep= newer= bak= end= hollow= tidy= anew= hard= sym= parents= strip= alone= follow= exch= nocopy= stay_on= release= tdir=()
+  local exact= rec= deref= never= links= force= mode= dates= inter= keep= newer= bak= end= hollow= tidy= anew= hard= sym= parents= strip= alone= follow= exch= nocopy= stay_on= release= tdir=()
   local unasked=; [[ $verb == cp ]] && unasked=' without -r'
   local -A seen=() copied=() gone=() above=() landed=() built=() highest=() device=()
   for f in "${flags[@]}"; do
     v=${f#*=}
     case $f in
       --interactive) inter=1 keep= ;; --no-clobber) keep=-n inter= ;; --force) if [[ $verb == mv ]]; then inter= keep=; else force=1; fi ;;
-      --recursive) rec=1 ;; --archive) rec=1 deref=never links=1 mode=1 ;; -d) deref=never links=1 ;;
+      --recursive) rec=1 ;; --archive) rec=1 deref=never links=1 mode=1 dates=1 ;; -d) deref=never links=1 ;;
       --no-dereference) deref=never ;; --dereference) deref=always ;; -H) deref=named ;;
       --link) hard=1 ;; --symbolic-link) sym=1 ;; --remove-destination) anew=1 ;; --attributes-only) hollow=1 ;;
       --parents | --path) parents=1 ;; --strip-trailing-slashes) strip=1 ;; --one-file-system) stay_on=-xdev ;;
-      -p | --preserve) mode=1 ;;
+      -p | --preserve) mode=1 dates=1 ;;
       --preserve=* | --no-preserve=*)
         w=1; [[ $f == --no* ]] && w=
         while :; do
           _owl_pick "${f%%=*}" "${v%%,*}" mode timestamps ownership links context xattr all || return
           case ${reply[0]} in
-            mode) mode=$w ;; links) links=$w ;; all) mode=$w links=$w ;;
+            mode) mode=$w ;; timestamps) dates=$w ;; links) links=$w ;; all) mode=$w links=$w dates=$w ;;
             context) [[ ! $w || -e /sys/fs/selinux/enforce ]] || { _owl_fails "this system has no SELinux, so $f will stop $verb"; return; } ;;
           esac
           [[ $v == *,* ]] || break; v=${v#*,}
@@ -4255,7 +4635,7 @@ _owl_place() { # mv|cp|install : reads the options in flags, and works out where
     (( n == 2 )) || { _owl_fails "$verb -T takes two names"; return; }
   fi
   if (( ${#tdir[@]} )); then
-    dest=${tdir[0]} into=1; [[ $dest && -d $dest ]] || [[ $lead && $dest && ! -e $dest && ! -L $dest ]] || { _owl_fails "${dest:-an empty name} is not a folder, so $verb will refuse"; return; }
+    dest=${tdir[0]} into=1; [[ $dest && -d $dest ]] || [[ $lead && $dest && ! -e $dest && ! -L $dest ]] || { _owl_hidden "$dest" || _owl_fails "${dest:-an empty name} is not a folder, so $verb will refuse"; return; }
   else
     dest=${args[n-1]}; src=("${args[@]:0:n-1}"); [[ -d $dest && ! $alone ]] && into=1
   fi
@@ -4271,9 +4651,9 @@ _owl_place() { # mv|cp|install : reads the options in flags, and works out where
     fi
     if [[ ${#src[@]} -eq 1 && $dest == *[!/]* && ! -L ${dest%"${dest##*[!/]}"} ]] && [[ -d $dest || -d ${src[0]} && ! -L ${src[0]} && $rec ]]; then dest=${dest%"${dest##*[!/]}"}
     elif [[ -d $dest && $alone && $newer$keep ]]; then why="$dest is a link to a folder, which is not covered yet with $verb -T and -u or -n"; return
-    else _owl_fails "${dest:-an empty name} is not a folder, so $verb will refuse"; return; fi
+    else _owl_hidden "$dest" || _owl_fails "${dest:-an empty name} is not a folder, so $verb will refuse"; return; fi
   fi
-  if [[ ! $into && ! $lead && $dest == */* && ! -d ${dest%/*}/ ]]; then _owl_fails "there is no folder ${dest%/*}, so $verb will refuse"; return; fi
+  if [[ ! $into && ! $lead && $dest == */* && ! -d ${dest%/*}/ ]]; then _owl_hidden "${dest%/*}" || _owl_fails "there is no folder ${dest%/*}, so $verb will refuse"; return; fi
   if [[ $lead ]]; then                                                   # install -D makes them even when the file is missing
     if [[ $into ]]; then _owl_folders "$dest" || return; elif [[ $dest == */* ]]; then _owl_folders "${dest%/*}" || return; fi
   fi
@@ -4335,6 +4715,7 @@ _owl_place() { # mv|cp|install : reads the options in flags, and works out where
   done
   (( left > 1 )) && note+=("$(( left - 1 )) more files stay as they are")
   [[ $asks ]] && note+=("it will ask before overwriting")
+  [[ $mode$dates ]] && keeps=1; return 0
 }
 _owl_tidy() { # path : without /, // and . where they say nothing, into tidy
   local p rest=$1/; tidy=
@@ -4399,7 +4780,7 @@ _owl_backups() {
 _owl_backup_name() { # path : the name its old version gets, into bk
   local p=${1%"${1##*[!/]}"} b d=./ f m; b=${p##*/}; [[ $p == */* ]] && d=${p%/*}/
   if [[ $bak != simple && ! ${highest[$d]} ]]; then                         # one look at each folder is enough
-    highest[$d]=1
+    highest[$d]=1; [[ ! -d $d ]] || _owl_listed "$d" || return
     while IFS= read -r -d '' f; do
       [[ $f =~ ^(.*)\.~([1-9][0-9]*)~$ ]] || continue; b=$d${BASH_REMATCH[1]} f=${BASH_REMATCH[2]}
       (( ${#f} > 17 )) && { why="the numbers of the backups of $b are too long"; return 1; }
@@ -4507,7 +4888,7 @@ _owl_put() { # source target [inside] : cp or install of one thing. inside is se
     if [[ $bak && ! $td ]]; then _owl_risky && return 1; new=1
     elif [[ ! $td ]] && [[ $anew || ( ! $hollow && ( $link || $lst && $rec && ! -f $s && $never ) ) ]]; then new=1
     elif [[ $links && ! $hollow && ! $td && ! $sym$hard ]]; then p=.; [[ $t == */* ]] && p=${t%/*}/
-      [[ ! -w $t || ! -w $p ]] && (( $(stat -L -c %h -- "$t") > 1 )) && new=1; fi
+      ! { _owl_may w "$t" && _owl_may w "$p"; } && (( $(stat -L -c %h -- "$t") > 1 )) && new=1; fi
   fi
   if [[ $dir ]]; then _owl_tree; return; fi
   if [[ $sym ]]; then
@@ -4527,12 +4908,12 @@ _owl_put() { # source target [inside] : cp or install of one thing. inside is se
   elif [[ ! $link ]]; then
     [[ -p $s || -S $s ]] && { why="$s is not a normal file"; return 1; }
     [[ $rec && ! -f $s && ! $copy_contents ]] && { why="$s is a device"; return 1; }
-    [[ -r $s || $root ]] || { why="you may not read $s"; return 1; }
+    _owl_may r "$s" || { why="you may not read $s"; return 1; }
     if [[ $there && ! $new ]]; then
       [[ -c $t ]] && return 0
       [[ -b $t ]] && warn+=("this writes over the disk $t itself")
       [[ -p $t || -S $t ]] && { why="$t is not a normal file"; return 1; }
-      if [[ $force && ! $root && ! -w $t ]]; then                            # cp can't open it, so it deletes it
+      if [[ $force ]] && ! _owl_may w "$t"; then                            # cp can't open it, so it deletes it
         [[ -L $t ]] && note+=("$t is a link to a file you may not change, so -f replaces the link")
         new=1
       elif [[ -L $t ]]; then note+=("$t is a link, so the file it points to changes"); t=$(realpath -- "$t"); t=${t#"$PWD"/}; fi
@@ -4551,7 +4932,7 @@ _owl_put() { # source target [inside] : cp or install of one thing. inside is se
 _owl_allow_copy() { # cp -b -f with one name twice copies the file to the name of its backup
   if [[ -d $2 ]]; then _owl_fails "$2 is a folder, so cp will refuse"; return 1; fi
   [[ -L $2 || $hard$sym ]] && { why="$2 is not covered yet as a backup"; return 1; }
-  [[ -r $1 ]] || { why="you may not read $1"; return 1; }
+  _owl_may r "$1" || { why="you may not read $1"; return 1; }
   if [[ -e $2 ]]; then over+=("$2"); else make+=("$2"); fi
 }
 _owl_linkable() { # file folder never : may a second name for the file be made there?
@@ -4562,10 +4943,10 @@ _owl_linkable() { # file folder never : may a second name for the file be made t
   for u in "$a" "${b:-/}"; do [[ ${device[$u]} ]] || device[$u]=$(stat -L -c %d -- "$u"); done     # files of one folder are on one disk
   a=${device[$a]} b=${device[${b:-/}]}
   if [[ $mounted == *"/${f##*/} "* ]]; then a=$(stat -c %d -- "$f"); fi                          # unless one is attached by itself
-  if [[ -L $f ]]; then u=$(stat -c %u -- "$f"); elif [[ -O $f ]]; then u=$EUID; else u=; fi
+  if [[ -L $f ]]; then u=$(stat -c %u -- "$f"); elif _owl_owns "$f"; then u=$me; else u=; fi
   [[ $a == "$b" ]] || { _owl_anew_fails "$1 is on another disk, so it cannot get a second name there"; return 1; }
-  if (( EUID )) && [[ ! $root && $u != "$EUID" ]]; then
-    [[ -L $f || ! ( -f $f && -r $f && -w $f ) || -u $f || ( -g $f && -x $f ) ]] && { why="$1 belongs to someone else, and Linux may not let you link to it"; return 1; }
+  if (( me )) && [[ $u != "$me" ]]; then
+    ! _owl_may rw "$f" || [[ -L $f || ! -f $f || -u $f || ( -g $f && -x $f ) ]] && { why="$1 belongs to someone else, and Linux may not let you link to it"; return 1; }
   fi
   return 0
 }
@@ -4602,7 +4983,7 @@ _owl_tree() { # a folder with everything in it. s, t and the rest come from _owl
     [[ $skip && $f == "$skip"/* ]] && continue
     d=${f#"$p"} x=${kind[$f]}; [[ $d == /* ]] && d=${d#"${d%%[!/]*}"}
     if [[ $x == f && $d && ! $there$sym$hard ]]; then                      # most names: the same as below, only faster
-      [[ -r $f || $root ]] || { why="you may not read $f"; return 1; }
+      _owl_may r "$f" || { why="you may not read $f"; return 1; }
       make+=("${t%/}/$d"); continue
     fi
     if [[ $d && $x == d && ${copied[$real/$d]} ]]; then                     # cp copies a folder it was given by name only once
@@ -4610,16 +4991,17 @@ _owl_tree() { # a folder with everything in it. s, t and the rest come from _owl
     fi
     [[ $d ]] && d=${t%/}/$d || d=$t
     if [[ $x == d ]]; then
-      [[ -r $f && -x $f || $root ]] || { why="you may not read $f"; return 1; }
+      _owl_may rx "$f" || { why="you may not read $f"; return 1; }
       if [[ ! $there || ! -e $d && ! -L $d ]]; then make+=("$d"); kind[$d]=d
-      elif [[ ! -d $d || ( -L $d && ! $follow && $d != "$t" ) ]]; then _owl_fails "$d is in the way of a folder, so $verb leaves that out"; skip=$f; fi
-    elif [[ $plain && $x == f && -f $d && ! -L $d && ! $f -ef $d && ( ! $links || -w ${d%/*} ) ]] && [[ -w $d && ( -r $f || $root ) ]]; then
+      elif [[ ! -d $d || ( -L $d && ! $follow && $d != "$t" ) ]]; then _owl_fails "$d is in the way of a folder, so $verb leaves that out"; skip=$f
+      elif (( me )) && [[ $mode$dates ]] && ! _owl_owns "$d"; then foreign=$d; fi
+    elif [[ $plain && $x == f && -f $d && ! -L $d && ! $f -ef $d && ! ( $links && $as ) ]] && { [[ ! $links ]] || _owl_may w "${d%/*}"; } && _owl_may w "$d" && _owl_may r "$f"; then
       if [[ $newer && ! $f -nt $d ]]; then _owl_leaves "$d"; else over+=("$d") asks=${inter:-$asks}; fi      # the same as _owl_put, only faster
-    elif [[ $x == f && $sym$hard && ! -e $d && ! -L $d ]] && { [[ $sym && $f == /* ]] || [[ $hard && -O $f ]]; }; then
+    elif [[ $x == f && $sym$hard && ! -e $d && ! -L $d ]] && { [[ $sym && $f == /* ]] || { [[ $hard ]] && _owl_owns "$f"; }; }; then
       make+=("$d"); [[ $sym ]] && kind[$d]=l
     elif [[ $x == [fl] && ! $sym$hard && ( ! $there || ! -e $d && ! -L $d ) ]]; then    # nothing is in the way
       if [[ $x == l && $walk ]]; then _owl_fails "$f is a broken link, so $verb cannot copy it"; continue; fi
-      if [[ $x == l ]]; then kind[$d]=l; elif [[ ! -r $f && ! $root ]]; then why="you may not read $f"; return 1; fi
+      if [[ $x == l ]]; then kind[$d]=l; elif ! _owl_may r "$f"; then why="you may not read $f"; return 1; fi
       make+=("$d")
     else
       [[ $x == l && $sym && ! $never && ! -e $f ]] || [[ $x == [fl] ]] || { why="$f is not a normal file"; return 1; }
@@ -4638,9 +5020,50 @@ _owl_mv_allowed() {
   local p d i
   for (( i = n[4]; i < ${#moved[@]}; i += 2 )); do                       # a folder that changes place must itself be writable
     p=${moved[i]} d=${moved[i+1]}; p=${p%"${p##*[!/]}"} d=${d%"${d##*[!/]}"}; [[ $p == */* ]] || p=./$p; [[ $d == */* ]] || d=./$d
-    [[ -d $p && ! -L $p && ! -w $p && ! ${p%/*}/ -ef ${d%/*}/ ]] && { why="you may not move ${p#./}, because it is read-only"; return; }
+    [[ -d $p && ! -L $p && ! ${p%/*}/ -ef ${d%/*}/ ]] && ! _owl_may w "$p" && { why="you may not move ${p#./}, because it is read-only"; return; }
   done
-  _owl_has f force || for p in "${over[@]:n[1]}"; do [[ -w $p ]] || { note+=("$p is read-only, so mv will ask first"); break; }; done
+  _owl_has f force || for p in "${over[@]:n[1]}"; do _owl_may w "$p" || { note+=("$p is read-only, so mv will ask first"); break; }; done
+}
+END_OF_THIS_PART
+cat > "$1/pkexec.bash" <<'END_OF_THIS_PART' || return
+# pkexec: runs a command as root, or as another user, in that user's home folder
+# kind: 5
+# options: --disable-internal-agent, --help, --user root, --version
+# declined: none
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old; echo x > old/a.log
+# examples:
+#   $ pkexec mkdir /new-folder
+#   creates 1 folder: /new-folder
+#   pkexec runs this in /root
+#   $ pkexec rm a.log
+#   no preview: pkexec runs this in /root, and you may not look in there
+#   $ pkexec rm -r old
+#   no preview: pkexec runs this in /root, and you may not look in there
+#   $ pkexec bash -c 'mkdir /new-folder'
+#   creates 1 folder: /new-folder
+#   pkexec runs this in /root
+#   $ pkexec bash -c 'mkdir new'
+#   no preview: pkexec runs this in /root, and you may not look in there
+#   $ pkexec --user nosuchuser rm a.log
+#   there is no user nosuchuser
+#   $ pkexec
+#   opens a shell as root, and what you type in there decides what changes
+#   $ pkexec export x=1
+#   pkexec runs this in /root
+#   export is built into bash, so pkexec cannot run it
+#   $ pkexec apt install x
+#   no preview for apt yet
+#   pkexec runs this in /root
+#   $ pkexec cat a.log
+#   pkexec runs this in /root
+
+_owl_pkexec() {
+  [[ ! $rule ]] || { _owl_blind "no preview for $cmd written like this yet"; last=unknown; return; }
+  _owl_lead +u: 'version/V help/H disable-internal-agent/d keep-cwd/k user/u:' || { _owl_ended; return; }
+  [[ $opts == *[VH]* ]] && { ended=ok rest=(); return 0; }
+  if [[ $opts == *k* ]] && ! command grep -qs keep-cwd -- "$(type -P pkexec)"; then _owl_fails "pkexec here is too old for --keep-cwd"; _owl_ended; return; fi
+  user=${val[u]-root}; [[ $opts == *k* ]] || goes=home
+  return 0
 }
 END_OF_THIS_PART
 cat > "$1/pkill.bash" <<'END_OF_THIS_PART' || return
@@ -4663,6 +5086,7 @@ cat > "$1/pkill.bash" <<'END_OF_THIS_PART' || return
 
 _owl_pkill() {
   (( $# )) || { last=fail; return; }; _owl_words "$@" || return
+  [[ $as ]] && { why="$cmd reaches only what belongs to $login, and that is not covered yet"; return; }
   local o=() l f; type -P pgrep >/dev/null || { why="this needs pgrep, from the procps package"; return; }
   for f in "${flags[@]}"; do case $f in -f) o+=(-f) ;; -x) o+=(-x) ;; -9 | -KILL | -TERM | -15) ;; *) why="$f is not covered yet"; return ;; esac; done
   (( ${#args[@]} )) || return; (( ${#args[@]} == 1 )) || { why="more than one name is not covered yet"; return; }
@@ -4677,7 +5101,7 @@ cat > "$1/rm.bash" <<'END_OF_THIS_PART' || return
 # options: -f, -i, -I, -r, -R, -d, -v, --force, --recursive, --interactive, --interactive=always, --interactive=once,
 #     --interactive=never, --interactive=no, --recurs, --dir, --verbose, --one-file-system, --preserve-root, --preserve-root=all, --no-preserve-root
 # declined: none
-# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir -p old/empty; echo x > 'my file'; ln -s old link
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir -p old/empty; echo x > 'my file'; ln -s old link; mkdir -m 0 closed
 # examples:
 #   $ rm a.log
 #   deletes 1 file (10 B): a.log
@@ -4717,6 +5141,20 @@ cat > "$1/rm.bash" <<'END_OF_THIS_PART' || return
 #   deletes 1 file (10 B): old/../a.log
 #   $ rm *.log
 #   deletes 2 files (21 B): a.log  b.log
+#   $ sudo bash -c 'cd old && rm -r empty; rm ../b.log'
+#   deletes 1 file and 1 folder (11 B): old/empty  old/../b.log
+#   each part is judged on your files as they are now
+#   $ sudo bash -c 'rm -rf "$nothing/"'
+#   $nothing is empty here
+#   this is your entire system
+#   rm refuses to delete / itself
+#   $ sudo rm -r closed
+#   deletes at least 1 folder: closed
+#   this runs with sudo, so there may be more than I can see
+#   $ sudo rm a.log > /etc/new
+#   you may not write to /etc/new, and sudo does not cover the > part, so rm will not run
+#   $ rm -r closed
+#   no preview: you may not look inside closed
 #   $ rm -r .
 #   rm refuses to delete .
 #   $ rm $(ls)
@@ -4759,7 +5197,8 @@ _owl_rm() {
       elif _owl_has d dir; then if _owl_empties "$p"; then todo+=("$p"); else _owl_fails "$p is not empty, so rm refuses it"; fi
       else _owl_fails "$p is a folder, so rm skips it without -r"; fi
     elif [[ -e $p || -L $p ]]; then todo+=("$p")
-    elif [[ ! $force ]]; then _owl_missing "$p"; fi
+    elif [[ ! $force ]]; then _owl_missing "$p"
+    elif _owl_hidden "$p"; then return; fi
   done
   if [[ ! $rec && ${late[0]} ]]; then                                    # rm -f link link/: the folder is refused only if it is still there
     for l in "${todo[@]}"; do [[ -d $l || -L $l ]] && odd=1; done
@@ -4771,7 +5210,7 @@ _owl_rm() {
   [[ $stay ]] && (( ${#args[@]} > 1 )) && { why="$stay is a link with a slash at the end, next to other names"; return; }
   [[ $rec ]] || flat=1; _owl_under "${todo[@]}"; flat=
   if [[ $stay ]]; then
-    [[ -r $stay/ && -w $stay/ && -x $stay/ ]] || { why="you may not change what is in $stay"; return; }
+    _owl_may rwx "$stay/" || { why="you may not change what is in $stay"; return; }
     found=("${found[@]:1}"); note+=("$stay is a link: with a slash at the end, rm empties its folder and keeps the link")
     [[ $force ]] || last=fail
   elif (( ${#todo[@]} > 1 )); then
@@ -4862,7 +5301,7 @@ _owl_list() { # names : the first three and how many more, into f. The caller's 
   printf -v f '%s, ' "${l[@]:0:3}"; f=${f%, }; more_than_one=${l[1]:+1}; (( ${#l[@]} > 3 )) && f+=" and $(( ${#l[@]} - 3 )) more"; return 0
 }
 _owl_empties() { # folder : is it empty once the names in todo are gone? rm works through its names in order
-  local q d same=()
+  local q d same=(); _owl_listed "$1" || return
   while (( at < ${#todo[@]} )); do
     q=${todo[at++]}; q=${q%"${q##*[!/]}"}; [[ $q == */* ]] || q=./$q
     d=${q%/*}; d=${d:-/}; dirs[$d]=1 gone[$d/${q##*/}]=1
@@ -4877,8 +5316,8 @@ _owl_rm_allowed() { # will rm ask about read-only files?
   local p d i ro=()
   for p in "${del[@]:n[0]}"; do
     [[ ${kind[$p]} == l ]] && continue
-    [[ ${kind[$p]} == d && ! -r $p ]] && { why="you may not look inside ${p#./}"; return; }
-    [[ -w $p ]] || ro+=("${p#./}")
+    [[ ${kind[$p]} == d ]] && ! { _owl_may r "$p" && { [[ -r $p ]] || _owl_may x "$p"; }; } && { why="you may not look inside ${p#./}"; return; }
+    _owl_may w "$p" || ro+=("${p#./}")
   done
   [[ $asks ]] && (( ${#ro[@]} || more )) || return 0
   if [[ $stdin ]]; then                                                  # rm asks only when its input is a terminal
@@ -4942,7 +5381,7 @@ _owl_rmdir() {
       [[ $odd ]] && ! _owl_plain "$p" "$k" && { why="$p goes through a link or .., and what comes before it may be gone by then"; return; }
       [[ ${gone[$k]} ]] && { _owl_fails "$l is gone by then"; break; }
       [[ " ${mounts[*]} " == *" $k "* ]] && { _owl_fails "$l is where a disk is attached, so rmdir cannot delete it"; break; }
-      [[ -r $p || $root ]] || { why="you may not look inside $l"; return; }
+      _owl_listed "$p" || return
       _owl_rmdir_left "$p" "$k" && { _owl_rmdir_full "$l"; break; }
       gone[$k]=1 odd=1 del+=("$l") kind[$l]=d
       [[ $parents && $l == */* ]] || break
@@ -4957,6 +5396,62 @@ _owl_rmdir_left() { # folder key : is anything left in it, once the ones before 
   return 1
 }
 _owl_rmdir_full() { if [[ $keep ]]; then note+=("$1 is not empty, so it stays"); else _owl_fails "$1 is not empty, so rmdir refuses it"; fi; }
+END_OF_THIS_PART
+cat > "$1/run0.bash" <<'END_OF_THIS_PART' || return
+# run0: asks systemd to run a command as root, or as another user
+# kind: 5
+# options: --background=41, --description=x, --help, --nice=5, --no-ask-password, --pipe, --pty, --setenv=x=1, --unit=x, --user=root, -u root, -D ., --chdir=., --version
+# declined: -g root, --group=root, --property=x=1, --machine=x, -i, --via-shell
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old; echo x > old/a.log
+# examples:
+#   $ run0 mkdir /new-folder
+#   creates 1 folder: /new-folder
+#   $ run0 rm a.log
+#   deletes 1 file (10 B): a.log
+#   $ run0 -D old rm a.log
+#   deletes 1 file (2 B): old/a.log
+#   run0 runs this in old
+#   $ run0 --chdir=old bash -c 'rm a.log; mkdir new'
+#   deletes 1 file (2 B): old/a.log
+#   creates 1 folder: old/new
+#   run0 runs this in old
+#   each part is judged on your files as they are now
+#   $ run0 -u nosuchuser rm a.log
+#   there is no user nosuchuser
+#   $ run0
+#   opens a shell as root, and what you type in there decides what changes
+#   $ run0 cat a.log
+#   $ run0 rm nofile
+#   nofile does not exist
+#   $ run0 -g root rm a.log
+#   no preview: an option of run0 here is not covered yet
+#   $ run0 rm a.log > /etc/new
+#   you may not write to /etc/new, and run0 does not cover the > part, so rm will not run
+
+_owl_run0() {
+  [[ ! $rule ]] || { _owl_blind "no preview for $cmd written like this yet"; last=unknown; return; }
+  type -P run0 >/dev/null || { _owl_fails "there is no run0 on this computer"; _owl_ended; return; }
+  _owl_lead +D:u:g:hViMkKv 'user/u: group/g: chdir/D: unit/n: description/n: nice/n: setenv/E: background/n: no-ask-password/n pty/n pipe/n pty-late/n help/h version/V property/x: slice/n: slice-inherit/n machine/M:
+    via-shell/i shell-prompt-prefix/n: lightweight/n: area/M: empower/M reset-timestamp/k remove-timestamp/K validate/v' || { _owl_ended; return; }
+  [[ $opts == *[hV]* ]] && { ended=ok rest=(); return 0; }
+  w=${opts//[!giMxkKv]/}; [[ $w ]] && { why="an option of run0 here is not covered yet"; return 1; }
+  [[ $opts == *E* ]] && fresh=2; user=${val[u]-root}; _owl_user "$user" || { _owl_ended; return; }; [[ $uid != 0 ]] && goes=home; [[ $opts == *D* ]] && goes=${val[D]}
+  return 0
+}
+END_OF_THIS_PART
+cat > "$1/runuser.bash" <<'END_OF_THIS_PART' || return
+# runuser: what su does, for root alone, and with -u a command without a shell
+# kind: 5
+# options: -l, -u root
+# declined: none
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old; echo x > old/a.log
+# examples:
+#   $ runuser -u root rm a.log
+#   only root may use runuser
+#   $ runuser -c 'rm a.log'
+#   only root may use runuser
+
+_owl_runuser() { _owl_load su && _owl_su; }
 END_OF_THIS_PART
 cat > "$1/sed.bash" <<'END_OF_THIS_PART' || return
 # sed: changes text, and with -i the files themselves
@@ -5035,7 +5530,7 @@ _owl_sed() {
       --expression=*) script=1; how+=("${#ask[@]}"); text+=("${f#*=}"); ask+=("$f") ;;
       --file=*)
         script=1 f=${f#*=}; [[ $f == - || -e $f && ! -f $f && ! -d $f ]] && { why="the script comes from ${f/#-/the input}"; return; }
-        [[ -r $f || ! $root ]] || { why="you may not read $f"; return; }
+        _owl_read "$f" || (( me == EUID )) || { why="you may not read $f"; return; }
         how+=("${#ask[@]}"); text+=("<$f"); ask+=("--file=$f") ;;
       *) [[ $f == --follow-symlinks ]] && follow=1; [[ $f == --posix ]] && posix=1; ask+=("$f") ;;
     esac
@@ -5107,9 +5602,9 @@ _owl_sed() {
     [[ $follow && ! -e $f ]] && { _owl_hidden "$f" && return; _owl_fails "$f does not exist, so sed stops there"; break; }
     [[ -e $f ]] || { _owl_missing "$f"; [[ $why ]] && return; continue; }
     [[ -f $f ]] || { _owl_fails "$f is not a regular file, so sed stops there"; break; }
-    if [[ ! -r $f ]]; then [[ $root ]] && { why="you may not read $f"; return; }; _owl_fails "you may not read $f, so sed skips it"; continue; fi
+    _owl_read "$f"; case $? in 1) _owl_fails "you may not read $f, so sed skips it"; continue ;; 2) why="you may not read $f"; return ;; esac
     [[ $follow && -L $f ]] && { f=$(realpath -- "$f"); f=${f#"$PWD"/}; }
-    d=.; [[ $f == */* ]] && d=${f%/*} && d=${d:-/}; (( EUID )) && [[ ! $root && ! ( -w $d && -x $d ) ]] && { why="you may not change what is in $d"; return; }
+    d=.; [[ $f == */* ]] && d=${f%/*} && d=${d:-/}; _owl_may wx "$d" || { why="you may not change what is in $d"; return; }
     if [[ $suffix ]]; then
       b=${backs[at]} t=.; [[ $b == */* ]] && t=${b%/*} && t=${t:-/}
       if [[ ! -d $t || -d $b ]]; then
@@ -5128,7 +5623,7 @@ _owl_sed() {
     case ${l[0]} in 124) why="this script takes too long to try out"; return ;; 4 | 12[5-9] | 1[3-9][0-9]) why="this script could not be tried out"; return ;; esac
     (( l[2] < 2 )) || { why="$f could not be compared"; return; }
     if [[ $suffix ]]; then [[ -e $b && ! -L $f && ! -L $b && $f -ef $b ]] || { [[ -e $b || -L $b ]] && over+=("$b") swap[$b]=1; }; back+=("$f" "$b"); fi
-    [[ ! $root && ! -O $f ]] && (( EUID )) && note+=("$f will belong to you afterwards, because sed -i writes a new file")
+    who=; (( me )) && ! _owl_owns "$f" && who=${login:-you} && note+=("$f will belong to $who afterwards, because sed -i writes a new file")
     swap[$f]=1
     if [[ -L $f ]]; then note+=("$f is a link; sed -i replaces it with a real file"); over+=("$f")
     else
@@ -5142,7 +5637,7 @@ _owl_sed() {
       elif (( ${#d[@]} )); then
         sample=1; chg+=("$f") what='the text of'; _owl_mark; (( lines += c ? c : ${#d[@]} ))
         (( ${#d[@]} == 2 )) && [[ ${d[0]#<} == "${d[1]#>}" ]] && note+=("only the line break at the end of $f changes")
-      fi
+      elif [[ $who ]]; then chg+=("$f") what='the owner of'; _owl_mark; fi
     fi
     if (( l[0] )); then                                                  # q ended it here, for the files after this one too
       if (( l[0] != 77 || ! quits )); then last=fail; elif [[ $last != ok ]]; then last=maybe; fi
@@ -5156,7 +5651,7 @@ _owl_sed_reads() { # without -i: does it end with an error? An exit code of its 
   w=; for f in "${text[@]}"; do [[ $f == \<* || $f == *[qQ]* ]] && w=1; done   # q may end sed before it gets to a missing file
   for f in "${files[@]}"; do
     [[ -e $f || -L $f || $f == */ ]] || (( ! ${#wrote[@]} )) || { _owl_real "$f" || return; [[ ${is[$real]} ]] && continue; }   # w has made it by then
-    [[ $f == - || -f $f && -r $f || -p $f || -c $f || $root && -f $f ]] || { last=fail; [[ $w || -d $f && $f != "${files[0]}" ]] && last=maybe; [[ $last == maybe ]] && break; }
+    [[ $f == - || -p $f || -c $f ]] || { [[ -f $f ]] && _owl_may r "$f"; } || { last=fail; [[ $w || -d $f && $f != "${files[0]}" ]] && last=maybe; [[ $last == maybe ]] && break; }
   done                                                                   # and with $, a folder can pass for an empty file
 }
 # Reads a script the way sed does. out gets the same script without the commands that touch files: w and W are left out, and r FILE
@@ -5212,11 +5707,48 @@ _owl_sed_until() { # character, and 1 in a regular expression, where [/] is not 
 _owl_sed_text() { # file : r adds its text, as a does. Without -i that changes nothing
   local t; [[ -d $1 ]] && folder=1; [[ $in_place && $1 != /dev/stderr ]] || { out+='{}'; return; }
   [[ -e $1 || -L $1 ]] || { _owl_hidden "$1" && return 1; out+='{}'; return; }
-  [[ -f $1 && -r $1 ]] && (( $(stat -Lc %s -- "$1") < 100000 )) || { odd="what it reads from $1"; return 1; }
+  [[ -f $1 ]] && _owl_read "$1" && (( $(stat -Lc %s -- "$1") < 100000 )) || { odd="what it reads from $1"; return 1; }
   reads+=("$1"); IFS= read -r -d '' t < "$1" && { odd="what it reads from $1"; return 1; }
   [[ $t ]] || { out+='{}'; return; }; [[ $t == *"$nl" ]] || { odd="$1, which has no line break at its end"; return 1; }
   t=${t%"$nl"} t=${t//\\/\\\\}; out+="a\\$nl${t//"$nl"/\\$nl}"
 }
+END_OF_THIS_PART
+cat > "$1/sh.bash" <<'END_OF_THIS_PART' || return
+# sh: the same as bash -c, but it knows less than bash. What the two may read in another way gets no preview
+# kind: 5
+# options: -e, -i, -u, -v, -x
+# declined: none
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old; echo x > old/a.log
+# examples:
+#   $ sh -c 'rm a.log'
+#   deletes 1 file (10 B): a.log
+#   $ sh -c 'cd old; rm a.log; touch new'
+#   deletes 1 file (2 B): old/a.log
+#   creates 1 file: old/new
+#   each part is judged on your files as they are now
+#   $ sh -c "rm -rf $nothing/"
+#   $nothing is empty here
+#   this is your entire system
+#   rm refuses to delete / itself
+#   $ sh -c 'rm {a,b}.log'
+#   no preview: sh may read this in another way than bash
+#   $ sh -c 'x=a.log; rm $x'
+#   no preview: an earlier part of this line sets a variable first
+#   $ sh -c 'rm $1' x a.log
+#   no preview: $1 is only known once it runs
+#   $ sh -c 'aws s3 rm x'
+#   bashowl doesn't know aws, so it can't say what this does
+#   $ sh -c 'cat a.log' > new
+#   creates 1 file: new
+#   $ sh -c 'cat a.log'
+#   $ sh -ec 'rm a.log; rm b.log'
+#   runs this code: rm a.log; rm b.log
+#   $ sh old/a.log
+#   runs old/a.log, and bashowl can't look inside
+#   $ sh
+#   opens sh, and what you type in there decides what changes
+
+_owl_sh() { _owl_load bash && _owl_bash "$@"; }
 END_OF_THIS_PART
 cat > "$1/shred.bash" <<'END_OF_THIS_PART' || return
 # shred: overwrites files, so that nothing can bring back what was in them
@@ -5292,8 +5824,8 @@ _owl_shred() {
     t=${full[at]} real=${reals[at]}
     [[ ${gone[$t]} ]] && { _owl_fails "$p is gone by then"; continue; }
     [[ $remove && ${gone[$real]} ]] || [[ ${gone[$real]} ]] && { why="$p leads to something that is gone by then"; return; }
-    if [[ ! -w $p && ! $root ]] && (( EUID )); then
-      [[ $force && -O $p ]] || { _owl_fails "you may not write to $p"; continue; }
+    if (( me )) && ! _owl_may w "$p"; then
+      [[ $force ]] && _owl_owns "$p" || { _owl_fails "you may not write to $p"; continue; }
     fi
     [[ $remove ]] && _owl_mounted "$p" && { held[$t]=1; _owl_fails "$p is attached from somewhere else, so shred cannot delete it"; }
     [[ -b $p ]] && warn+=("this wipes the whole disk $p")
@@ -5311,6 +5843,190 @@ _owl_shred() {
   (( ${#gone[@]} )) || return
   many=("${over[@]:n[1]}"); over=("${over[@]:0:n[1]}")                     # what is deleted in the end is not overwritten too
   for p in "${many[@]}"; do t=$p; [[ $p == /* ]] || t=$PWD/$p; [[ ${gone[$t]} ]] || over+=("$p"); done
+}
+END_OF_THIS_PART
+cat > "$1/su.bash" <<'END_OF_THIS_PART' || return
+# su: opens a shell as root, or as another user, and with -c runs a command in it
+# kind: 5
+# options: -, -l, --login, -P, -T, --pty, --no-pty, -s /bin/bash, --shell=/bin/bash, --help, --version
+# declined: -f, -g root, -G root, -m, -p, -w x, --fast, --group=root, --supp-group=root, --preserve-environment, --whitelist-environment=x
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old; echo x > old/a.log
+# examples:
+#   $ su -c 'mkdir /new-folder'
+#   creates 1 folder: /new-folder
+#   $ su -c 'rm a.log && rm b.log'
+#   deletes 2 files (21 B): a.log  b.log
+#   each part is judged on your files as they are now
+#   $ su root -c 'rm old/*'
+#   deletes 1 file (2 B): old/a.log
+#   $ su - -c 'rm a.log'
+#   no preview: su runs this in /root, and you may not look in there
+#   $ su -c 'echo hi > /etc/new'
+#   creates 1 file: /etc/new
+#   $ su nosuchuser -c 'rm a.log'
+#   there is no user nosuchuser
+#   $ su
+#   opens a shell as root, and what you type in there decides what changes
+#   $ su root script
+#   runs script as root, and bashowl can't look inside
+#   $ su -c 'cat a.log'
+#   $ su rm a.log
+#   there is no user rm
+
+_owl_su() {
+  [[ ! $rule ]] || { _owl_blind "no preview for $cmd written like this yet"; last=unknown; return; }
+  [[ $name == runuser ]] && (( me )) && { _owl_fails "only root may use runuser"; _owl_ended; return; }
+  w=c:fg:G:lmpPTs:w:hV; [[ $name == runuser ]] && w+=u:
+  _owl_all "${rest[@]}" && _owl_options "$w" 'command/c: session-command/c: fast/f group/g: supp-group/G: login/l preserve-environment/p pty/P no-pty/T shell/s: whitelist-environment/w: user/u:' "${reply[@]}" || { _owl_ended; return; }
+  [[ $opts == *[hV]* ]] && { ended=ok rest=(); return 0; }
+  w=${opts//[!mpgGwfu]/}; [[ $w ]] && { why="$name -${w:0:1} is not covered yet"; return 1; }
+  fresh=; [[ $opts == *l* ]] && goes=home; [[ ${args[0]} == - ]] && { goes=home; args=("${args[@]:1}"); }; [[ $goes ]] && fresh=1
+  user=${args[0]-root}; _owl_user "$user" || { _owl_ended; return; }
+  if [[ $opts == *s* ]]; then                                          # only root may choose another shell for a user who has a restricted one
+    w=; (( me )) && { w=1; while read -r via; do [[ $via == "$shell" ]] && w=; done; } </etc/shells; [[ $w ]] || shell=${val[s]}
+  fi
+  if [[ ${shell##*/} == @(nologin|false) ]]; then _owl_fails "$login has no shell, so $name will refuse"; _owl_ended; return; fi
+  if [[ $opts != *c* ]]; then
+    (( ${#args[@]} > 1 )) || { _owl_ended "opens a shell as $login, and what you type in there decides what changes"; return; }
+    _owl_ended "runs ${args[1]:0:50} as $login, and bashowl can't look inside"; return
+  fi
+  (( me )) && lean=1                                                     # Linux takes TMPDIR away from a program that gets root's rights this way
+  rest=() code=${val[c]}; [[ $code ]] || { ended=ok; return 0; }; via=su
+  return 0
+}
+END_OF_THIS_PART
+cat > "$1/sudo.bash" <<'END_OF_THIS_PART' || return
+# sudo: runs a command as root, or as another user. What it runs is previewed with the rights that user has
+# kind: 5
+# options: -A, -B, -C 5, -E, -e, -H, -i, -K, -k, -l, -N, -n, -p x, -S, -s, -u root, -V, -v, --askpass, --bell, --close-from=5, --edit, --help, --list, --login, --no-update,
+#     --non-interactive, --preserve-env, --preserve-env=x, --prompt=x, --remove-timestamp, --reset-timestamp, --set-home, --shell, --stdin, --user=root, --user root, --validate, --version
+# declined: -b, -D /tmp, -g root, -P, -R /tmp, -r x, -T 5, -t x, --background, --chdir=/tmp, --chroot=/tmp, --command-timeout=5, --group=root, --host=x, --preserve-groups, --role=x, --type=x
+# folder: echo 'GET / 200' > a.log; echo 'GET /x 404' > b.log; mkdir old; echo x > old/a.log
+# examples:
+#   $ sudo mkdir /new-folder
+#   creates 1 folder: /new-folder
+#   $ sudo rm a.log
+#   deletes 1 file (10 B): a.log
+#   $ sudo -u root rm a.log && rm b.log
+#   deletes 2 files (21 B): a.log  b.log
+#   each part is judged on your files as they are now
+#   $ sudo -u nosuchuser rm a.log
+#   there is no user nosuchuser
+#   $ sudo -i
+#   opens a shell as root, and what you type in there decides what changes
+#   $ sudo -i mkdir /new-folder
+#   creates 1 folder: /new-folder
+#   sudo runs this in /root
+#   $ sudo -i rm a.log
+#   no preview: sudo runs this in /root, and you may not look in there
+#   $ sudo bash -c 'cd old && rm *; echo hi > new'
+#   deletes 1 file (2 B): old/a.log
+#   creates 1 file: old/new
+#   each part is judged on your files as they are now
+#   $ sudo cp a.log /root/x
+#   no preview: you may not look inside /root
+#   $ sudo echo hi > /etc/new
+#   you may not write to /etc/new, and sudo does not cover the > part, so echo will not run
+#   $ sudo export x=1; rm *.log
+#   deletes 2 files (21 B): a.log  b.log
+#   export is built into bash, so sudo cannot run it
+#   $ sudo -b rm a.log
+#   no preview: sudo -b is not covered yet
+#   $ sudo ls
+#   $ sudo -k
+
+_owl_sudo() {
+  [[ ! $rule ]] || { _owl_blind "no preview for $cmd written like this yet"; last=unknown; return; }
+  _owl_lead +ABbC:D:EeHhiKklNnPp:R:r:ST:t:U:u:g:sVv 'askpass/A background/b bell/B close-from/C: chdir/D: preserve-env/E:: edit/e group/g: set-home/H host/h: login/i remove-timestamp/K reset-timestamp/k
+    list/l non-interactive/n no-update/N preserve-groups/P prompt/p: chroot/R: role/r: stdin/S shell/s type/t: command-timeout/T: other-user/U: user/u: validate/v' || { _owl_ended; return; }
+  [[ $opts == *[KVvl]* ]] && { ended=unknown rest=(); return 0; }        # these only ask, or forget the password
+  [[ $opts == *h* ]] && { (( ${#rest[@]} )) || { ended=ok; return 0; }; why="sudo -h is not covered yet"; return 1; }
+  [[ $opts == *e* ]] && { _owl_ended "opens an editor, and what you do in there decides what changes"; return; }
+  w=${opts//[!bDgPRrtTU]/}; [[ $w ]] && { why="sudo -${w:0:1} is not covered yet"; return 1; }
+  user=${val[u]-root}; [[ $given != *' SHELL '* ]] || { why="SHELL is set just for this command"; return 1; }
+  [[ $opts == *s* && ${SHELL@a} == *x* ]] && via=$SHELL; [[ $opts == *i* ]] && via=login
+  if [[ $opts == *s* && ! $via ]]; then _owl_user "#$base_me" || return; via=$shell; fi
+  [[ $opts == *E* ]] && fresh=2
+  return 0
+}
+
+# ---- What sudo shares with doas, su, runuser, pkexec and run0 ----
+
+_owl_user() { # name : looks the user up in /etc/passwd, into uid, home and shell, and its groups into gids. # starts a number
+  local u id g h s l m from=; uid=
+  while IFS=: read -r u _ id g _ h s; do [[ $u == "$1" || "#$id" == "$1" ]] && { uid=$id gids=$g home=$h shell=$s login=$u; break; }; done </etc/passwd
+  if [[ ! $uid ]]; then
+    while read -r l from; do [[ $l == passwd: ]] && break; from=files; done 2>/dev/null </etc/nsswitch.conf
+    [[ ${from:-files} =~ ^(files|systemd|[[:space:]])*(#.*)?$ && $1 != '#'* ]] || { why="$1 is not in /etc/passwd, and bashowl does not ask anywhere else"; return 1; }
+    _owl_fails "there is no user ${1:-with an empty name}"; return 1
+  fi
+  while IFS=: read -r _ _ l m; do [[ ,$m, == *",$login,"* && $l != "$gids" ]] && gids+=" $l"; done </etc/group
+  return 0
+}
+_owl_lead() { # SHORT LONG : takes the options of a wrapper off the front of rest. They end at the first word that is none
+  local lead=() hungry=
+  while (( ${#rest[@]} )); do
+    _owl_expand "${rest[0]}" || return
+    if (( ${#reply[@]} != 1 )); then rest=("${reply[@]@Q}" "${rest[@]:1}"); continue; fi
+    [[ $hungry || ${reply[0]} == -?* ]] || break
+    lead+=("${reply[0]}") rest=("${rest[@]:1}"); [[ ! $hungry && ${reply[0]} == -- ]] && { dashed=1; break; }
+    hungry=; _owl_options "$1" "$2" "${lead[@]}" || [[ $hungry ]] || return
+  done
+  [[ ! $hungry ]] || { _owl_fails "$outside stops with an error: ${lead[-1]} needs a word after it"; return 1; }
+}
+# Works out who a command runs as behind sudo and its relatives, in which folder, and with which variables. rest gets the command, or code and
+# shell the text that a shell there would run. When there is nothing behind it, ended says how it ends.
+_owl_wrapper() { # words...
+  local name=$outside opts= w user=root via= fresh=1 uid gids args=() cmd=$outside; local -A val=(); rest=("${@:2}"); ended=
+  _owl_load "$name" && "_owl_$name" || return
+  [[ ! $ended ]] || return 0
+  _owl_user "$user" || { _owl_ended; return; }
+  (( ${#rest[@]} )) || [[ $code ]] || { [[ $name == sudo && ! $via || $name == doas && $opts != *s* ]] && { ended=fail goes=; return 0; }; [[ $via == login && ${shell##*/} == @(nologin|false) ]] && { _owl_fails "$login has no shell, so this will refuse"; _owl_ended; return; }; _owl_ended "opens a shell as $login, and what you type in there decides what changes"; return; }
+  if [[ $via && $via != su ]]; then                                        # sudo -i and sudo -s give the words to a shell, and only $ keeps its meaning
+    if [[ $via == login ]]; then goes=home; [[ ${shell##*/} != @(nologin|false) ]] || { _owl_fails "$login has no shell, so this will refuse"; _owl_ended; return; } else shell=$via; fi
+    _owl_all "${rest[@]}" || return; rest=(); (( ${#reply[@]} <= 1500 )) || { why="more than 1500 names are too many here"; return 1; }
+    for w in "${reply[@]}"; do [[ $w == *$'\n'* ]] && { why="a name with a line break is not covered here"; return 1; }; printf -v w %q "$w"; code+="${code:+ }$w"; done
+    [[ $code == *'$'* ]] && { why="sudo -i and -s read a \$ once more, and that is not covered yet"; return 1; }
+  fi
+  [[ $goes == home ]] && goes=$home
+  [[ $fresh ]] && scrub=$name; [[ $fresh == 2 ]] && home=; wrapped=
+  (( uid == me )) || wrapped=$name
+  if (( uid == 0 )); then [[ ! $root ]] && (( me == 0 && EUID == 0 )) || behind=$name; me=0 as= root=1 login=root
+  elif (( uid == EUID )); then me=$EUID as= root=
+  else me=$uid as=$gids root= behind=$name; fi
+  if (( uid )); then masked='?'
+  elif [[ $name == run0 ]]; then masked=022
+  elif [[ $name == sudo ]]; then masked=${masked:-22}
+  elif [[ $masked != @(022|'?') ]]; then masked=mine; fi
+  return 0
+}
+_owl_ended() { rest=() code= goes=; [[ $why ]] && return 1; [[ $1 ]] && { _owl_blind "$1"; last=unknown; }; ended=${last:-unknown}; return 0; }
+_owl_go() { # the command behind a wrapper starts in the folder goes, but the names on the line are still read in this one
+  local w; if [[ $as && $outside == run0 ]]; then                         # which goes there by its full path, as that user
+    [[ $goes == /* ]] || goes=$(builtin pwd -P)/$goes
+    _owl_may x "$goes" || { [[ $why ]] || _owl_fails "$login may not open ${goes%/.}, so run0 cannot start there"; _owl_ended; return; }
+  fi
+  [[ -e $goes && $goes -ef . ]] && return
+  _owl_all "${rest[@]}" || return; rest=("${reply[@]@Q}"); note+=("$outside runs this in $goes")
+  if [[ -x $goes && -r $goes ]] && _owl_may x "$goes"; then from=$PWD; builtin cd -- "$goes" && return; fi
+  from= lost="$outside runs this in $goes"; return 0
+}
+_owl_lost() { # words... : the command starts in a folder we can't see. Then only full paths are sure
+  local w first=$cmd sure=; [[ $lost ]] || return
+  [[ $first == @(kill|killall|pkill) ]] && return 1                        # these don't care about folders
+  for w in "$@"; do
+    [[ $w == /* ]] && sure=1; [[ $w == @(/*|-+([a-zA-Z])|--+([a-z-])) ]] && continue
+    [[ $first == @(chmod|chown|chgrp) && $w != */* ]] && { first=; continue; }
+    sure=; break
+  done
+  [[ $sure && $first != @(tar|git) ]] && return 1                          # without a name, find and the like look at the folder they are in
+  why="$lost, and you may not look in there"
+}
+_owl_unsure_names() { # behind sudo, a file that seems new may be there already, in a folder you may not look inside
+  local p d; local -A seen=()
+  for p in "${make[@]:n[2]}" "${moved[@]:n[4]}" "${back[@]:n[7]}"; do
+    d=.; [[ $p == */* ]] && d=${p%/*}; [[ ${seen[$d/]} ]] && continue; seen[$d/]=1; [[ -e $p || -L $p ]] || { _owl_hidden "$p" && return; }
+  done
 }
 END_OF_THIS_PART
 cat > "$1/tar.bash" <<'END_OF_THIS_PART' || return
@@ -5637,7 +6353,7 @@ _owl_tar_lines() { # options... : a list from tar into nm, ty, lk, mt, md and ow
           *": Not found in archive"*) _owl_tar_says "${m%: Not found*}"; says+=("$err is not in ${f/#-/the archive}") ;;
           *": Cannot stat: No such file"* | *": Cannot open: No such file"*) _owl_tar_says "${m%: Cannot *}"
             if [[ $err == *[*?[]* ]]; then says+=("nothing matches $err"); else says+=("$err does not exist"); fi ;;
-          *": Cannot "*": Permission denied"*) denied=1; [[ $root ]] || { _owl_tar_says "${m%: Cannot *}"; says+=("you may not read $err"); } ;;
+          *": Cannot "*": Permission denied"*) denied=1; (( me != EUID )) || { _owl_tar_says "${m%: Cannot *}"; says+=("you may not read $err"); } ;;
           *) _owl_tar_says "$m"; bad=1 says+=("tar reports: $err") ;;
         esac ;;
     esac
@@ -5651,9 +6367,9 @@ _owl_tar_out() { # file : tar writes all of it anew. Fails when it can't
   [[ $p == */* ]] && d=${p%/*} && d=${d:-/}
   if [[ -b $p ]]; then w=($(lsblk -dno SIZE,MODEL -- "$p" 2>/dev/null)); warn+=("writes over the disk $p (${w[*]:-size unknown})")
   elif [[ -c $p || -p $p ]]; then :
-  elif [[ -e $p ]]; then [[ -w $p || $root ]] || { _owl_fails "you may not change $p, so tar will stop"; return 1; }; over+=("$p")
+  elif [[ -e $p ]]; then _owl_may w "$p" || { _owl_fails "you may not change $p, so tar will stop"; return 1; }; over+=("$p")
   elif [[ ! -d $d ]]; then _owl_fails "there is no folder $d, so tar will stop"; return 1
-  elif [[ ! ( -w $d && -x $d || $root ) ]]; then _owl_fails "you may not put a file in $d, so tar will stop"; return 1
+  elif ! _owl_may wx "$d"; then _owl_fails "you may not put a file in $d, so tar will stop"; return 1
   else make+=("$p"); fi
 }
 
@@ -5705,7 +6421,7 @@ _owl_tar_pack() {
   [[ $named ]] || { nm=() says=() fatal= ended=ok; }
   if [[ $job == c && $f != - ]]; then
     if [[ $backup && ( -f $f || -L $f && ! $deref ) ]]; then     # -h looks behind a link
-      q=.; [[ $f == */* ]] && q=${f%/*}/; [[ -w $q && -x $q || $root ]] || { why="you may not change what is in ${q%/}"; return; }
+      q=.; [[ $f == */* ]] && q=${f%/*}/; _owl_may wx "$q" || { why="you may not change what is in ${q%/}"; return; }
       [[ -e $f ]] || { why="$f is a link that leads nowhere, and --backup of that is not covered yet"; return; }
       _owl_tar_aside "$f" || return; over+=("$f") swap[$f]=1
     else _owl_tar_out "$f" || {
@@ -5713,6 +6429,7 @@ _owl_tar_pack() {
       elif [[ $prog && ( $snap || $ask ) ]]; then why="$f: ${note[-1]}"; fi; return; }
     fi
   elif [[ $job != c ]] && (( there )); then _owl_tar_out "$f" || return       # makes a new one
+  elif [[ $job != c && $denied ]] && (( me != EUID && ! ${#nm[@]} )); then why="you may not read what tar would add"; return
   elif [[ $job != c ]] && (( ${#nm[@]} )); then chg+=("$f"); what='the end of'; [[ $job == u ]] && note+=("-u adds only files that are newer than their copy in it"); fi
   if [[ $snap ]]; then
     [[ $late || $moves -gt 1 ]] && { why="-g with a -C between the names is not covered yet"; return; }
@@ -5721,7 +6438,7 @@ _owl_tar_pack() {
   fi
   note+=("${says[@]:0:2}")
   [[ $left ]] && note+=("$left has no effect after the last name, and tar reports an error")
-  case $ended in fail) last=fail; [[ $root && $denied && ! $says ]] && last=unknown ;; part) last=unknown ;; esac; [[ $left ]] && last=fail
+  case $ended in fail) last=fail; [[ $denied && ! $says ]] && (( me != EUID )) && last=unknown ;; part) last=unknown ;; esac; [[ $left ]] && last=fail
   if [[ $prog && $ask ]] && ! type -P -- "${prog%% *}" >/dev/null; then why="${prog%% *} is not installed, so tar will stop"; return; fi
   if [[ $prog && ! $fatal ]] && ! type -P -- "${prog%% *}" >/dev/null; then
     note+=("${prog%% *} is not installed, so tar will stop"); last=fail; [[ $remove ]] && why="--remove-files without ${prog%% *} is not covered yet"; return
@@ -5731,10 +6448,10 @@ _owl_tar_pack() {
   for (( j = 0; j < ${#nm[@]}; j++ )); do
     p=${nm[j]}; [[ $p == /* ]] || p=$c$p
     case ${ty[j]} in
-      [-h]) if [[ $many && ! $root && $last != fail ]]; then                  # which name belongs to which folder isn't followed
-          for q in "${homes[@]}"; do [[ ${nm[j]} == /* ]] && q= || q=${q%/}/; [[ -e $q${nm[j]} && ! -r $q${nm[j]} ]] && last=maybe; done
+      [-h]) if [[ $many && $last != fail ]]; then                  # which name belongs to which folder isn't followed
+          for q in "${homes[@]}"; do [[ ${nm[j]} == /* ]] && q= || q=${q%/}/; [[ -e $q${nm[j]} ]] && ! _owl_may r "$q${nm[j]}" && last=maybe; done
         fi
-        if [[ ! $root && -e $p && ! -r $p ]]; then
+        if [[ -e $p ]] && ! _owl_may r "$p"; then
           [[ $job == u ]] && { why="you may not read $p, and only tar knows if it has to"; return; }
           md[j]=; if [[ $many ]]; then last=maybe; else note+=("you may not read $p, so it will be missing"); _owl_tar_has --ignore-failed-read || last=fail; fi
         elif [[ $to != - && $p -ef $to ]]; then
@@ -5768,7 +6485,7 @@ _owl_tar_there() { # may it change the archive f? 0: yes, 1: there is none, so i
   if [[ -d $f ]]; then _owl_fails "$f is a folder, not an archive"; return 2; fi
   [[ -e $f ]] || return 1
   [[ -f $f ]] || { why="$f is not a plain file"; return 2; }
-  [[ -r $f && -w $f || $root ]] || { _owl_fails "you may not change $f, so tar will stop"; return 2; }
+  _owl_may rw "$f" || { _owl_fails "you may not change $f, so tar will stop"; return 2; }
   [[ -r $f ]] || { why="you may not read $f, so I cannot look inside"; return 2; }
   [[ -s $f ]] || return 0
   x=$(od -An -tx1 -j257 -N5 -- "$f"); [[ $x == ' 75 73 74 61 72' ]] && return
@@ -5780,6 +6497,7 @@ _owl_tar_aside() { # file : it gets another name before a new one takes its plac
   local x d=. y=0 z e; b=$1$suffix; [[ $1 == */* ]] && d=${1%/*}/
   if [[ $backup != simple ]]; then
     [[ $job == x && "/${nm[*]}" == *.~[0-9]*~* ]] && { why="the archive has backups with numbers in it too, and what --backup does then is not covered yet"; return 1; }
+    [[ ! -d $d ]] || _owl_listed "$d" || return
     while IFS= read -r -d '' x; do
       [[ $x == "${1##*/}".~+([0-9])~ ]] || continue
       z=${x%\~} z=${z##*\~}; (( 10#$z > y )) && y=$(( 10#$z ))
@@ -5805,13 +6523,14 @@ _owl_tar_remove() { # --remove-files : what it packed goes away, and folders too
     [[ ${taken[$p]} && $last != fail ]] && last=maybe                      # once it is big enough, tar has deleted it before it gets there again, and calls that an error
     [[ ${md[j]} && ! ${taken[$p]} ]] || continue
     taken[$p]=1 x=.; [[ $p == */* ]] && x=${p%/*} && x=${x:-/}
-    [[ -w $x && -x $x || $root ]] || { why="you may not change what is in $x"; return; }
+    _owl_may wx "$x" || { why="you may not change what is in $x"; return; }
     while [[ $x == ?*/* && ! -L $x ]]; do x=${x%/*}; done; [[ -L $x ]] && { why="--remove-files through the link $x is not covered yet"; return; }
     if [[ ${ty[j]} == d ]]; then folders+=("$p") kind[$p]=d; else files+=("$p"); fi
   done
   if (( ${#folders[@]} )); then
     [[ $incr ]] && { why="-g and --remove-files with a folder are not covered yet"; return; }
     for p in "${folders[@]}"; do
+      _owl_listed "$p" || return
       [[ $p -ef $mark ]] || continue
       [[ $prog ]] && { why="the new archive would be in $p, which --remove-files deletes"; return; }
       [[ -e $to ]] || stay[$p]=1 left=$p
@@ -5852,7 +6571,7 @@ _owl_tar_change() { # -A and --delete
     for p in "${names[@]}"; do
       if [[ -d $p ]]; then why="$p is a folder, not an archive"; return
       elif [[ ! -e $p ]]; then _owl_missing "$p"
-      elif [[ ! -r $p && ! $root ]]; then _owl_fails "you may not read $p"
+      elif ! _owl_may r "$p"; then _owl_fails "you may not read $p"
       elif [[ $p -ef $f ]]; then why="adding an archive to itself is not covered yet"; return
       elif [[ $(od -An -tx1 -j257 -N5 -- "$p" 2>/dev/null) != ' 75 73 74 61 72' ]]; then why="$p is not a plain archive, and tar may add rubbish or nothing"; return
       else good=1; fi
@@ -5872,9 +6591,9 @@ _owl_tar_change() { # -A and --delete
 # ---- Unpacking: asks tar for the list, and follows in order what it would do with each name ------------------------------
 
 _owl_tar_unpack() {
-  local nm ty lk mt md ow says ended sum bad fatal up denied from= c real= root_=$root j q P T left= saw= umask_ shut=() u=() b d was= list=()
+  local nm ty lk mt md ow says ended sum bad fatal up denied from= c real= root_=$root j q P T left= saw= mask umask_= shut=() u=() b d was= list=()
   local -A at=() new=() gone=() had=() fresh=() kids=() when=() masks=() wrote=()
-  (( EUID )) || root_=1; needs=folder args=("$f")
+  (( me )) || root_=1; needs=folder args=("$f")
   [[ $out && $out != 1 ]] && { why=$out; return; }
   [[ $many ]] && { why="unpacking into more than one folder at once is not covered yet"; return; }
   dir=${named:-$dir}
@@ -5885,7 +6604,7 @@ _owl_tar_unpack() {
   elif [[ -d $f ]]; then _owl_fails "$f is a folder, not an archive"; return
   elif [[ ! -e $f ]]; then _owl_missing "$f"; return
   elif [[ ! -f $f ]]; then why="$f is not a plain file, so what is in it is only known once it runs"; return; fi
-  [[ -r ${from:-$f} ]] || { if [[ $root ]]; then why="you may not read ${from:-$f}, so I cannot look inside"; else _owl_fails "you may not read ${from:-$f}"; fi; return; }
+  [[ -r ${from:-$f} ]] && _owl_may r "${from:-$f}" || { if _owl_may r "${from:-$f}"; then why="you may not read ${from:-$f}, so I cannot look inside"; else _owl_fails "you may not read ${from:-$f}"; fi; return; }
   for q in "${pass[@]}"; do
     [[ $q == --directory=* ]] || u+=("$q"); done                            # where it goes doesn't change what is in the list
   list=(-tv --full-time --quoting-style=c --show-transformed-names --file="$f" --force-local ${zip:+"$zip"} "${u[@]}"); u=()
@@ -5896,11 +6615,11 @@ _owl_tar_unpack() {
   [[ $up ]] && { why="the archive has unusual paths in it"; return; }
   [[ $bad ]] && { why="${f/#-/the archive} may be damaged: ${says[0]#tar reports: }"; return; }
   note+=("${says[@]:0:2}"); case $ended in fail) last=fail ;; part) more=1 last=unknown ;; esac
-  if [[ $out ]] || (( ! ${#nm[@]} )); then [[ -d $dir && -x $dir || $last == fail ]] || last=maybe; return; fi    # only some tars then look for the folder
+  if [[ $out ]] || (( ! ${#nm[@]} )); then { [[ -d $dir ]] && _owl_may x "$dir" || [[ $last == fail ]]; } || last=maybe; return; fi    # only some tars then look for the folder
   [[ -d $dir ]] || { _owl_fails "there is no folder $dir, so tar will stop"; return; }
-  [[ -x $dir ]] || { why="you may not look inside $dir"; return; }
+  [[ -x $dir ]] && _owl_may x "$dir" || { why="you may not look inside $dir"; return; }
   if [[ $dir == . ]]; then c=; else c=${dir%/}/; fi
-  at=([/]=$c [//]=/) umask_=$(umask)
+  at=([/]=$c [//]=/); [[ $root_ && $perm != 0 ]] || { _owl_umask || return; umask_=$mask; }
   if [[ $old == keep-newer ]]; then
     for q in "${nm[@]}"; do [[ -e $c$q || -L $c$q ]] && u+=("$c$q"); done
     j=0; (( ${#u[@]} )) && while read -r q; do when[${u[j++]}]=${q:0:29}; done < <(TZ=UTC0 stat -c %y -- "${u[@]}" 2>/dev/null)
@@ -5961,13 +6680,13 @@ _owl_tar_gone() { # path : what is there goes away
   [[ $T == [dl] ]] && at=([/]=$c [//]=/); return 0
 }
 _owl_tar_bare() { # folder : is it empty by then?
-  [[ ${kids[/$1/]} ]] && return 1; [[ ${fresh[/$1/]} ]] && return
+  [[ ${kids[/$1/]} ]] && return 1; [[ ${fresh[/$1/]} ]] && return; _owl_listed "$1" || return
   local x; while IFS= read -r -d '' x; do [[ ${gone[$1/$x]} ]] || return 1; done < <(find "${1/#-/./-}/" -mindepth 1 -maxdepth 1 -printf '%f\0' 2>/dev/null)
 }
 _owl_tar_empty() { # folder : --recursive-unlink deletes all that is in it
   local x; _owl_under "${1%/}/"; (( more )) && { why="there are too many files in $1 to follow"; return 1; }
   [[ $root_ ]] || for x in "${found[@]}"; do
-    [[ ${kind[$x]} == d && ! ( -r $x && -w $x && -x $x ) ]] && { [[ -r $x ]] && _owl_empty "$x" || { x=${x%/}; why="you may not change what is in ${x#./}"; return 1; }; }
+    [[ ${kind[$x]} == d ]] && ! _owl_may rwx "$x" && { _owl_may r "$x" && _owl_empty "$x" || { x=${x%/}; why="you may not change what is in ${x#./}"; return 1; }; }
   done
   for x in "${found[@]:1}"; do [[ $1 == ./* ]] || x=${x#./}; [[ ${new[$x]} ]] || gone[$x]=1; done
 }
@@ -6009,7 +6728,7 @@ _owl_tar_put() { # name type : one name from the list. j is its number
   fi
   if [[ $T && $old == unlink ]]; then                                       # -U and --recursive-unlink delete first
     if [[ $T == d ]]; then
-      m=${P%/}; m=${m:-${P:+/}}; m=${m:-.}; [[ $root_ || ${fresh[/$P]} || -w $m ]] || { why="you may not change what is in $m"; return; }
+      m=${P%/}; m=${m:-${P:+/}}; m=${m:-.}; [[ $root_ || ${fresh[/$P]} ]] || _owl_may w "$m" || { why="you may not change what is in $m"; return; }
       if [[ ! $unlink ]]; then _owl_tar_bare "$q" || { _owl_tar_fail "$q is not empty, so tar cannot delete it first and reports an error"; return; }
       else [[ ${fresh[/$q/]} ]] || _owl_tar_empty "$q" || return; fi
       for m in "${!new[@]}"; do [[ $m == "$q"/* ]] && new[$m]=; done; unset -v 'kids[/$q/]'
@@ -6060,7 +6779,7 @@ _owl_tar_put() { # name type : one name from the list. j is its number
       [[ $T == l && $deref ]] && { why="-h with the link $q in the way is not covered yet"; return; }
       if [[ $T == f && ! ${new[$q]} && -f $q ]]; then                        # writes into the file instead of replacing it
         [[ $q -ef ${from:-$f} ]] && { why="tar would write over the archive while it reads it"; return; }
-        [[ -w $q || $root_ ]] || { why="you may not change $q"; return; }
+        _owl_may w "$q" || { why="you may not change $q"; return; }
         wrote[$q]=1; return
       fi
     fi
@@ -6070,7 +6789,7 @@ _owl_tar_put() { # name type : one name from the list. j is its number
   if [[ $touch && $t != l ]]; then when[$q]=9; else when[$q]=${mt[j]}; fi
 }
 _owl_tar_folders() { # it also sets the permissions of folders that were there already, and as root their owner
-  local q i=0 m o got own want full= k=("${!masks[@]}") hit=() b=() who=() foreign= id _; local -A us=() gs=()
+  local q i=0 m o got own want full= owned= k=("${!masks[@]}") hit=() b=() who=() foreign= id _; local -A us=() gs=()
   if [[ $root_ && $owner != 0 ]] && ! _owl_tar_has --numeric-owner; then   # the archive names people. Where one isn't known here, tar takes the number
     while IFS=: read -r o _ id _; do us[/$o]=$id; done </etc/passwd; while IFS=: read -r o _ id _; do gs[/$o]=$id; done </etc/group
     for q in "${k[@]}"; do
@@ -6093,12 +6812,13 @@ _owl_tar_folders() { # it also sets the permissions of folders that were there a
     if [[ $full ]]; then
       [[ ${m:2:1} == [sS] ]] && (( want |= 2048 )); [[ ${m:5:1} == [sS] ]] && (( want |= 1024 )); [[ ${m:8:1} == [tT] ]] && (( want |= 512 ))
     else (( want = want & ~umask_ | 8#$got & ~511 )); fi
-    if (( want != 8#$got )) || [[ $root_ && $owner != 0 && $own != "${ow[masks[$q]]}" ]]; then hit+=("${q%/}"); fi
-    [[ ! $root_ && ! -O $q ]] && foreign=$q
+    o=; [[ $root_ && $owner != 0 && $own != "${ow[masks[$q]]}" ]] && o=1 owned=1
+    (( want != 8#$got )) || [[ $o ]] && hit+=("${q%/}")
+    [[ $root_ ]] || _owl_owns "$q" || foreign=$q
   done < <(stat -L -c '%a %u/%g' -- "${k[@]}" 2>/dev/null)
   if [[ $foreign ]]; then _owl_fails "${foreign%/} belongs to someone else, so tar reports an error when it sets its date"
   elif (( ${#hit[@]} )); then
-    m="sets new permissions on ${#hit[@]} folder"; (( ${#hit[@]} > 1 )) && m+=s; note+=("$m already there: ${hit[*]:0:4}")
+    m="sets new permissions ${owned:+or owners }on ${#hit[@]} folder"; (( ${#hit[@]} > 1 )) && m+=s; note+=("$m already there: ${hit[*]:0:4}")
   fi
 }
 END_OF_THIS_PART
@@ -6237,18 +6957,18 @@ _owl_touch() {
   [[ $opts == *[dtr]* ]] || { [[ $opts == *a* && $opts != *m* || $opts == *m* && $opts != *a* ]] || both=1; }   # both times, to now
   _owl_enough; _owl_real "${args[@]}" || return
   for a in "${args[@]}"; do
-    (( i++ )); [[ $a == - ]] && continue                                              # this means the output, mostly the terminal
+    (( i++ )); [[ $a == - ]] && { [[ $as ]] && last=maybe; continue; }                                              # this means the output, mostly the terminal
     if [[ $opts == *h* ]]; then
       f=$a fresh=; [[ -e $a || -L $a ]] || { _owl_hidden "$a" && return; [[ $opts == *c* ]] || _owl_missing "$a"; continue; }
     elif [[ $opts == *c* && ! -e $a ]]; then _owl_hidden "$a" && return; _owl_blocked "$a"; continue
     elif [[ -e $a && ! -L $a ]]; then f=$a fresh=                          # the same as _owl_target says, but faster
     else _owl_target "$a" "${real[i]}" || { [[ $why ]] && return; continue; }; fi
     if [[ $fresh ]]; then [[ ${made[${real[i]}]} ]] || make+=("$f"); made[${real[i]}]=1; continue; fi
-    if (( EUID )) && [[ ! $root ]]; then
-      if [[ $opts == *h* && -L $f ]]; then w=; [[ $(stat -c %u -- "$f") == "$EUID" ]] && w=1; elif [[ -O $f ]]; then w=1; else w=; [[ $both && -w $f ]] && w=1; fi
+    if (( me )); then
+      if [[ $opts == *h* && -L $f ]]; then w=; [[ $(stat -c %u -- "$f") == "$me" ]] && w=1; elif _owl_owns "$f"; then w=1; else w=; [[ $both ]] && _owl_may w "$f" && w=1; fi
       [[ $w ]] || { _owl_fails "$f belongs to someone else, so touch will refuse it"; continue; }
     fi
-    if [[ ! -w $f && ! -L $f && ! $sudo ]] && (( ! EUID || 8#$(stat -c %a -- "$f") & 0200 )); then why="$f cannot be changed: its disk is read-only, or the file is locked"; return; fi
+    if [[ ! -L $f ]] && ! _owl_may w "$f" && (( ! me || 8#$(stat -c %a -- "$f") & 0200 )); then why="$f cannot be changed: its disk is read-only, or the file is locked"; return; fi
     [[ $at && $at -ef $f && $opts != *h* || ${made[${real[i]}]} ]] || l+=("$f")
     [[ $opts == *h* ]] || made[${real[i]}]=1
   done
@@ -6345,11 +7065,11 @@ _owl_truncate() {
     if [[ $fresh ]]; then ino=${real[i]} old=0
     elif [[ -d $f ]]; then _owl_fails "$f is a folder, so truncate skips it"; continue
     elif [[ ! -f $f ]]; then _owl_fails "$f is not a regular file, so truncate skips it"; continue
-    elif [[ ! -w $f && ! $sudo ]]; then why="you may not change $f"; return
+    elif ! _owl_may w "$f"; then why="you may not change $f"; return
     else
       read -r ino old m g <<< "${facts[j++]}"; m=$(( 8#$m ))
       if (( m & 06000 )); then                                            # Linux takes these bits away, even when the length stays the same
-        _owl_load chmod || return; w=3; [[ ! $root ]] && (( EUID )) || { _owl_can 4; w=$?; }
+        _owl_load chmod || return; w=3; (( me )) || { _owl_can 4; w=$?; }
         if (( ! w )); then :                                               # but not when root writes, outside some containers
         elif (( m & 04000 || (m & 02010) == 02010 )); then drop[$ino]=1
         elif (( w == 2 )) || { (( w == 3 )) && ! _owl_member "$g"; }; then why="$f belongs to a group you are not in"; return; fi
@@ -6609,7 +7329,7 @@ _owl_unzip() {
   [[ $fresh && $over_ == n || $tests && $shows || $newer$fresh && $tests$shows ]] && { _owl_fails "unzip stops with an error: these options do not go together"; return; }
   if [[ -d $f ]]; then _owl_fails "$f is a folder, not an archive"; return; fi
   [[ -f $f ]] || { why="$f is not a plain file, so what is in it is only known once it runs"; return; }
-  if [[ ! -r $f ]]; then if [[ $root ]]; then why="you may not read $f, so I cannot look inside"; else _owl_fails "you may not read $f"; fi; return; fi
+  _owl_read "$f"; case $? in 1) _owl_fails "you may not read $f"; return ;; 2) why="you may not read $f, so I cannot look inside"; return ;; esac
   if [[ $set_ ]]; then
     (( ${#names[@]} + ${#skip[@]} )) && { why="-T with names is not covered yet"; return; }
     timeout -s KILL .2 unzip -Z -h "${f/#-/./-}" &>/dev/null </dev/null || { _owl_fails "$f is not an archive unzip can read"; return; }
@@ -6622,7 +7342,7 @@ _owl_unzip() {
   local read_=; _owl_unzip_list; [[ $why || $last == fail && ${#nm[@]} -eq 0 && ( ! $given_ || ! $read_ ) ]] && return
   if [[ $given_ ]]; then
     c=${dir%"${dir##*[!/]}"}; c=${c:-/}
-    if [[ -d $c ]]; then [[ -x $c ]] || { why="you may not look inside $c"; return; }
+    if [[ -d $c ]]; then [[ -x $c ]] && _owl_may x "$c" || { why="you may not look inside $c"; return; }
     elif [[ $fresh ]]; then why="$c is not there, and with -f unzip then works in this folder"; return
     elif [[ -e $c || -L $c ]]; then _owl_fails "$c is not a folder, so unzip will stop"; return
     elif [[ $c == */* && ! -d ${c%/*}/ ]]; then _owl_fails "there is no folder ${c%/*}, so unzip will stop"; return
@@ -6827,7 +7547,7 @@ _owl_unlzma() { local un_=1 kind_=lzma; _owl_xz "$@"; }
 _owl_xz() {
   _owl_load gzip && _owl_installed || return
   local w un=$un_ only= force= keep= recurse= quiet= single= form=${kind_:-auto} suffix= pass=() odd= follow= ends out T e i p k file sound
-  local o= look=() order=() deep=() keys=(); local -A now=() had=() hard=() path=()
+  local o= group= groups= look=() order=() deep=() keys=(); local -A now=() had=() hard=() path=()
   if [[ $kind_ ]] && ! [[ $(realpath -- "$(type -P "$cmd")") == */xz ]]; then why="bashowl does not know this version of $cmd"; return; fi
   for w in XZ_DEFAULTS XZ_OPT; do
     _owl_environment "$w" || return
@@ -6883,9 +7603,10 @@ _owl_xz() {
     if [[ $T && $T != new && ! $force ]]; then _owl_fails "$out exists, so $cmd leaves it alone"; continue
     elif [[ $T == d ]]; then _owl_fails "$out is a folder, so $cmd leaves $p"; continue; fi
     _owl_pack_put || return
+    (( ! me )) || { _owl_load chmod && ! _owl_member "$(stat -L -c %g -- "$p")" && group=1; }   # xz then can't give the new file the same group, and warns
   done
   _owl_pack_end "$cmd" -t "${pass[@]}"
-  [[ $quiet && $last == fail ]] && last=maybe
+  [[ ( $quiet && $last == fail ) || ( $group && $last == ok ) ]] && last=maybe
 }
 _owl_xz_knows() { # lets the real one read these options, with nothing to do. Most take a value, and not every version knows all of them
   local w run=(-zc); [[ $un ]] && run=(--info-memory)
@@ -7051,17 +7772,17 @@ _owl_zip() {
   if [[ -d $to ]]; then _owl_fails "$to is a folder, so zip cannot write to it"; return
   elif [[ ! -d $v ]]; then _owl_fails "there is no folder $v, so zip cannot write $to"; return
   elif [[ -e $to && ! -f $to ]]; then why="$to is not a plain file"; return
-  elif [[ ! $root && -e $to && ! -w $to ]]; then _owl_fails "you may not change $to, so zip will stop"; return
-  elif [[ ! $root && ! ( -w $v && -x $v ) ]]; then
+  elif [[ -e $to ]] && ! _owl_may w "$to"; then _owl_fails "you may not change $to, so zip will stop"; return
+  elif ! _owl_may wx "$v"; then
     if [[ $temp || $grow ]]; then why="you may not change what is in $v"; else _owl_fails "you may not put a file in $v, so zip will stop"; fi; return
   fi
-  [[ $temp && ! ( -d $temp && -w $temp && -x $temp ) ]] && { why="zip cannot use $temp for its temporary file"; return; }
+  [[ $temp ]] && ! { [[ -d $temp ]] && _owl_may wx "$temp"; } && { why="zip cannot use $temp for its temporary file"; return; }
   [[ $test_ ]] && ! type -P unzip >/dev/null && { why="-T needs unzip, which is not installed here"; return; }
   _owl_zip_read || return
   args=("$f" "$to" "${names[@]}")
   [[ -L $to ]] && { to=$(realpath -- "$to"); to=${to#"$PWD"/}; }
   if [[ ! -e $to ]]; then make+=("$to"); elif [[ $out ]]; then over+=("$to"); else chg+=("$to") what='what is in'; fi
-  needs=checked; [[ -e $to && ! -w $to && ! $root ]] && { why="you may not change $to"; return; }
+  needs=checked; [[ -e $to ]] && ! _owl_may w "$to" && { why="you may not change $to"; return; }
   if [[ $del_ ]]; then printf -v w '  %s' "${nm[@]:0:5}"; note+=("takes out of it: ${w:2}$( (( total > 5 )) && echo "  and $(( total - 5 )) more")"); fi
   [[ $gone && ! $del_ ]] && { _owl_zip_gone || return; }
   swap[$to]=1
@@ -7119,13 +7840,13 @@ _owl_zip_list() { # which files it would take, or take out, into nm. The real zi
   fi
 }
 _owl_zip_read() { # may it read all of them?
-  local p shut=; (( ${#names[@]} > 1 )) && for p in "${names[@]}"; do [[ $p == */ && -L ${p%/} ]] && { why="$p is a link to a folder, and zip may take it for two things with one name"; return 1; }; done
+  local p r shut=; (( ${#names[@]} > 1 )) && for p in "${names[@]}"; do [[ $p == */ && -L ${p%/} ]] && { why="$p is a link to a folder, and zip may take it for two things with one name"; return 1; }; done
   [[ $del_ || ! $deep && ${#names[@]} -eq 0 ]] && return
-  for p in "${nm[@]:0:BASHOWL_LIMIT}"; do [[ -e $p || -L $p ]] || p=/$p; [[ -e $p && ! -r $p && ! -L $p ]] && { shut=$p; break; }; done
+  for p in "${nm[@]:0:BASHOWL_LIMIT}"; do [[ -e $p || -L $p ]] || p=/$p; [[ -e $p && ! -L $p ]] || continue; _owl_read "$p"; r=$?; (( r )) && { shut=$p; break; }; done
   [[ $shut ]] || return 0
   [[ $gone ]] && { why="you may not read $shut, and zip then leaves some files where they are"; return 1; }
   [[ $test_ ]] && { why="you may not read $shut, and with -T zip may then change nothing"; return 1; }
-  [[ $root ]] || _owl_fails "you may not read $shut, so zip leaves that out"; return 0
+  (( r == 2 )) || _owl_fails "you may not read $shut, so zip leaves that out"; return 0
 }
 _owl_zip_gone() { # -m deletes the files it took, and then the folders that are empty. With -D it takes no folders, and leaves them
   local p q d= files=() dirs=() l=() abs=() x; local -A away=() tried=()
@@ -7148,13 +7869,13 @@ _owl_zip_gone() { # -m deletes the files it took, and then the folders that are 
       [[ $(realpath -m -- "$to") == "$q"/* ]] && continue
       [[ $p == . || $p == */. || $p == .. || $p == */.. ]] && continue
       while IFS= read -r -d '' x; do [[ ${away[$q/$x]} ]] || continue 2; done < <(find "${p/#-/./-}/" -mindepth 1 -maxdepth 1 -printf '%f\0' 2>/dev/null)
-      [[ -r $p ]] || { why="you may not look inside $p"; return 1; }
+      _owl_read "$p" || { why="you may not look inside $p"; return 1; }
       away[$q]=1; files+=("$p"); kind[$p]=d
     done
   fi
-  [[ $root ]] || for p in "${files[@]}"; do                                 # zip only warns about what it cannot delete
-    q=$(realpath -s -- "$p"); q=${q%/*}; q=${q:-/}
-    [[ -w $q && -x $q && ( ! -k $q || -O $q || -O $p ) ]] || { why="you may not delete $p, and zip only says so after it has packed it"; return 1; }
+  (( ! me )) || for p in "${files[@]}"; do                                 # zip only warns about what it cannot delete
+    q=$(realpath -s -- "$p"); q=${q%/*}; [[ $p == /* || $q/ != "$PWD"/* ]] || { q=${q#"$PWD"}; q=.$q; }; q=${q:-/}   # they may be able to go on from here, but not get here
+    _owl_may wx "$q" && { [[ ! -k $q ]] || _owl_owns "$q" || _owl_owns_name "$p"; } || { why="you may not delete $p, and zip only says so after it has packed it"; return 1; }
   done
   del+=("${files[@]}"); args+=("${files[@]}")
   (( ${#files[@]} )) && note+=("the archive holds what was in the old files")
@@ -7302,7 +8023,7 @@ _owl_zstd() {
       [flo])
         [[ $out -ef $p ]] && { why="$out and $p are the same file"; return; }
         [[ $T == o || ! -e $out ]] && { why="$out is not a regular file, and not every zstd does the same then"; return; }
-        [[ $root || -r $out ]] || { why="you may not read $out, and some versions of zstd then leave it alone"; return; }
+        _owl_may r "$out" || { why="you may not read $out, and some versions of zstd then leave it alone"; return; }
         [[ $force ]] || _owl_zstd_asks "$out" || { [[ $why ]] && return; continue; } ;;
     esac
     _owl_pack_put || return
@@ -7337,7 +8058,7 @@ _owl_zstd_one() { # -o with several files: all go into one
   [[ $force && $keep ]] || { why="not every zstd does the same with several files and -o here"; return; }
   for p in "${args[@]}"; do
     [[ $p == "$to" || $p -ef $to ]] && { why="$to is also among the files $cmd reads"; return; }
-    [[ -f $p && -r $p ]] || { why="$p cannot be read, and then $to holds only the others"; return; }
+    [[ -f $p ]] && _owl_read "$p" || { why="$p cannot be read, and then $to holds only the others"; return; }
     look+=("$p")
   done
   keep=1 out=$to p=$to now[$to]=new order=("$to") path[$to]=$to; [[ -e $to ]] && had[$to]=1
@@ -7394,193 +8115,218 @@ fi
 END_OF_THIS_PART
 }
 file_ready_made() { base64 -d <<'END_OF_THIS_PART' | gzip -dc
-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
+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
+5vLeG/+2j0QF47/y+xEA3wkMgAAA==
 END_OF_THIS_PART
 }
 

@@ -74,7 +74,7 @@ _owl_sed() {
       --expression=*) script=1; how+=("${#ask[@]}"); text+=("${f#*=}"); ask+=("$f") ;;
       --file=*)
         script=1 f=${f#*=}; [[ $f == - || -e $f && ! -f $f && ! -d $f ]] && { why="the script comes from ${f/#-/the input}"; return; }
-        [[ -r $f || ! $root ]] || { why="you may not read $f"; return; }
+        _owl_read "$f" || (( me == EUID )) || { why="you may not read $f"; return; }
         how+=("${#ask[@]}"); text+=("<$f"); ask+=("--file=$f") ;;
       *) [[ $f == --follow-symlinks ]] && follow=1; [[ $f == --posix ]] && posix=1; ask+=("$f") ;;
     esac
@@ -146,9 +146,9 @@ _owl_sed() {
     [[ $follow && ! -e $f ]] && { _owl_hidden "$f" && return; _owl_fails "$f does not exist, so sed stops there"; break; }
     [[ -e $f ]] || { _owl_missing "$f"; [[ $why ]] && return; continue; }
     [[ -f $f ]] || { _owl_fails "$f is not a regular file, so sed stops there"; break; }
-    if [[ ! -r $f ]]; then [[ $root ]] && { why="you may not read $f"; return; }; _owl_fails "you may not read $f, so sed skips it"; continue; fi
+    _owl_read "$f"; case $? in 1) _owl_fails "you may not read $f, so sed skips it"; continue ;; 2) why="you may not read $f"; return ;; esac
     [[ $follow && -L $f ]] && { f=$(realpath -- "$f"); f=${f#"$PWD"/}; }
-    d=.; [[ $f == */* ]] && d=${f%/*} && d=${d:-/}; (( EUID )) && [[ ! $root && ! ( -w $d && -x $d ) ]] && { why="you may not change what is in $d"; return; }
+    d=.; [[ $f == */* ]] && d=${f%/*} && d=${d:-/}; _owl_may wx "$d" || { why="you may not change what is in $d"; return; }
     if [[ $suffix ]]; then
       b=${backs[at]} t=.; [[ $b == */* ]] && t=${b%/*} && t=${t:-/}
       if [[ ! -d $t || -d $b ]]; then
@@ -167,7 +167,7 @@ _owl_sed() {
     case ${l[0]} in 124) why="this script takes too long to try out"; return ;; 4 | 12[5-9] | 1[3-9][0-9]) why="this script could not be tried out"; return ;; esac
     (( l[2] < 2 )) || { why="$f could not be compared"; return; }
     if [[ $suffix ]]; then [[ -e $b && ! -L $f && ! -L $b && $f -ef $b ]] || { [[ -e $b || -L $b ]] && over+=("$b") swap[$b]=1; }; back+=("$f" "$b"); fi
-    [[ ! $root && ! -O $f ]] && (( EUID )) && note+=("$f will belong to you afterwards, because sed -i writes a new file")
+    who=; (( me )) && ! _owl_owns "$f" && who=${login:-you} && note+=("$f will belong to $who afterwards, because sed -i writes a new file")
     swap[$f]=1
     if [[ -L $f ]]; then note+=("$f is a link; sed -i replaces it with a real file"); over+=("$f")
     else
@@ -181,7 +181,7 @@ _owl_sed() {
       elif (( ${#d[@]} )); then
         sample=1; chg+=("$f") what='the text of'; _owl_mark; (( lines += c ? c : ${#d[@]} ))
         (( ${#d[@]} == 2 )) && [[ ${d[0]#<} == "${d[1]#>}" ]] && note+=("only the line break at the end of $f changes")
-      fi
+      elif [[ $who ]]; then chg+=("$f") what='the owner of'; _owl_mark; fi
     fi
     if (( l[0] )); then                                                  # q ended it here, for the files after this one too
       if (( l[0] != 77 || ! quits )); then last=fail; elif [[ $last != ok ]]; then last=maybe; fi
@@ -195,7 +195,7 @@ _owl_sed_reads() { # without -i: does it end with an error? An exit code of its 
   w=; for f in "${text[@]}"; do [[ $f == \<* || $f == *[qQ]* ]] && w=1; done   # q may end sed before it gets to a missing file
   for f in "${files[@]}"; do
     [[ -e $f || -L $f || $f == */ ]] || (( ! ${#wrote[@]} )) || { _owl_real "$f" || return; [[ ${is[$real]} ]] && continue; }   # w has made it by then
-    [[ $f == - || -f $f && -r $f || -p $f || -c $f || $root && -f $f ]] || { last=fail; [[ $w || -d $f && $f != "${files[0]}" ]] && last=maybe; [[ $last == maybe ]] && break; }
+    [[ $f == - || -p $f || -c $f ]] || { [[ -f $f ]] && _owl_may r "$f"; } || { last=fail; [[ $w || -d $f && $f != "${files[0]}" ]] && last=maybe; [[ $last == maybe ]] && break; }
   done                                                                   # and with $, a folder can pass for an empty file
 }
 # Reads a script the way sed does. out gets the same script without the commands that touch files: w and W are left out, and r FILE
@@ -251,7 +251,7 @@ _owl_sed_until() { # character, and 1 in a regular expression, where [/] is not 
 _owl_sed_text() { # file : r adds its text, as a does. Without -i that changes nothing
   local t; [[ -d $1 ]] && folder=1; [[ $in_place && $1 != /dev/stderr ]] || { out+='{}'; return; }
   [[ -e $1 || -L $1 ]] || { _owl_hidden "$1" && return 1; out+='{}'; return; }
-  [[ -f $1 && -r $1 ]] && (( $(stat -Lc %s -- "$1") < 100000 )) || { odd="what it reads from $1"; return 1; }
+  [[ -f $1 ]] && _owl_read "$1" && (( $(stat -Lc %s -- "$1") < 100000 )) || { odd="what it reads from $1"; return 1; }
   reads+=("$1"); IFS= read -r -d '' t < "$1" && { odd="what it reads from $1"; return 1; }
   [[ $t ]] || { out+='{}'; return; }; [[ $t == *"$nl" ]] || { odd="$1, which has no line break at its end"; return 1; }
   t=${t%"$nl"} t=${t//\\/\\\\}; out+="a\\$nl${t//"$nl"/\\$nl}"

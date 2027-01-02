@@ -34,7 +34,7 @@ base32               4 yes    coreutils
 base64               4 yes    coreutils
 basename             4 yes    coreutils
 basenc               4 yes    coreutils
-bash                 5 no     bash                 bash -c can be read
+bash                 5 partly bash                 bash -c is looked into, and other options and scripts get a line
 bashbug              4 yes    bash
 bg                   4 yes    built-in
 bind                 4 yes    built-in             changes only this shell
@@ -114,7 +114,7 @@ csplit               1 no     coreutils
 ctrlaltdel           1 no     util-linux-extra
 ctstat               4 yes    iproute2
 cut                  4 yes    coreutils
-dash                 5 no     dash
+dash                 5 partly dash                 the same as sh
 date                 1 no     coreutils            only -s changes something
 dbus-cleanup-sockets 1 no     dbus-bin
 dbus-daemon          5 no     dbus-daemon
@@ -559,11 +559,11 @@ rtcwake              1 no     util-linux
 rtmon                4 yes    iproute2
 rtstat               4 yes    iproute2
 run-parts            5 no     debianutils
-run0                 5 no     systemd              a wrapper
+run0                 5 partly systemd              -g, -i, --machine and --property are declined
 runcon               5 no     coreutils
 runlevel             4 yes    systemd-sysv
 runq                 5 no     exim4-daemon-light*
-runuser              5 no     util-linux
+runuser              5 partly util-linux           -u is declined
 rview                5 no     vim-tiny             an editor opened for reading
 savelog              1 no     debianutils
 scp                  1 no     openssh-client       can replace files on both sides
@@ -590,7 +590,7 @@ setterm              1 no     util-linux
 sfdisk               1 no     fdisk                -l and -d only read; --no-act only simulates
 sftp                 1 no     openssh-client       asks for each step; -b reads a list
 sg                   5 no     login
-sh                   5 no     dash                 sh -c can be read
+sh                   5 partly dash                 sh -c is looked into, unless bash may read it in another way
 sha1sum              4 yes    coreutils
 sha224sum            4 yes    coreutils
 sha256sum            4 yes    coreutils
@@ -626,7 +626,7 @@ stat                 4 yes    coreutils
 stdbuf               5 no     coreutils
 streamzip            4 yes    perl
 stty                 1 no     coreutils
-su                   5 no     util-linux           a wrapper: su -c
+su                   5 partly util-linux           -m, -p, -g, -G and -w are declined
 sulogin              5 no     util-linux
 sum                  4 yes    coreutils
 suspend              4 yes    built-in
@@ -811,7 +811,7 @@ zramctl              1 no     util-linux           only with a size, -f or -r
 cargo                5 no     cargo                building runs build.rs
 createdb             3 no     postgresql-client-common
 curl                 5 no     curl                 -o and -O write a file; piped into a shell it runs code
-doas                 5 partly opendoas             a wrapper: options are declined
+doas                 5 yes    opendoas
 docker               3 no     docker-cli           run, exec and build run other code
 dropdb               3 no     postgresql-client-common
 git                  1 partly git                  clean, reset --hard, checkout --, restore and branch -D
@@ -828,14 +828,14 @@ npm                  5 no     npm                  installing can run the packag
 parted               1 no     parted
 patch                2 no     patch                --dry-run changes nothing
 pip                  5 no     python3-pip          installing can run the package's own code
-pkexec               5 no     pkexec               a wrapper
+pkexec               5 yes    pkexec
 podman               3 no     podman               run, exec and build run other code
 psql                 5 no     postgresql-client-common with -c, the statement is in the command
 python               5 no     python3              on Debian the name is python3; python comes from python-is-python3
 redis-cli            5 no     redis-tools          FLUSHALL and DEL lose data
 rsync                2 no     rsync                --dry-run changes nothing, but a remote side needs the network
 sqlite3              5 no     sqlite3              a statement on the command line can be read
-sudo                 5 partly sudo                 a wrapper: options such as -u are declined
+sudo                 5 partly sudo                 -b, -D, -g, -P, -R, -r, -t, -T and -U are declined
 sudoedit             5 no     sudo
 ufw                  2 no     ufw                  has --dry-run
 unzip                1 partly unzip                every option; still to come with 0.6: behind sudo -u and the like; archives with a password, -M, -B, -L, -U, -: and -^ are declined

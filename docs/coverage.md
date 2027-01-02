@@ -10,8 +10,8 @@ Every command a standard Debian 13 installs, what kind of command it is, and whe
 | 2 | Can be asked to simulate | 0 | 0 | 5 |
 | 3 | Can be looked up | 0 | 3 | 49 |
 | 4 | Only reads, or changes only this shell | 368 | 0 | 0 |
-| 5 | Runs other code, or does what you decide inside it | 0 | 4 | 119 |
-| | **All 800** | **368** | **38** | **394** |
+| 5 | Runs other code, or does what you decide inside it | 0 | 10 | 113 |
+| | **All 800** | **368** | **44** | **388** |
 
 <!-- end -->
 
@@ -92,7 +92,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `base64` | coreutils | 4 | yes |  |
 | `basename` | coreutils | 4 | yes |  |
 | `basenc` | coreutils | 4 | yes |  |
-| `bash` | bash | 5 | no | bash -c can be read |
+| `bash` | bash | 5 | partly | bash -c is looked into, and other options and scripts get a line |
 | `bashbug` | bash | 4 | yes |  |
 | `bg` | bash (built in) | 4 | yes |  |
 | `bind` | bash (built in) | 4 | yes | changes only this shell |
@@ -172,7 +172,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `ctrlaltdel` | util-linux-extra | 1 | no |  |
 | `ctstat` | iproute2 | 4 | yes |  |
 | `cut` | coreutils | 4 | yes |  |
-| `dash` | dash | 5 | no |  |
+| `dash` | dash | 5 | partly | the same as sh |
 | `date` | coreutils | 1 | no | only -s changes something |
 | `dbus-cleanup-sockets` | dbus-bin | 1 | no |  |
 | `dbus-daemon` | dbus-daemon | 5 | no |  |
@@ -617,11 +617,11 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `rtmon` | iproute2 | 4 | yes |  |
 | `rtstat` | iproute2 | 4 | yes |  |
 | `run-parts` | debianutils | 5 | no |  |
-| `run0` | systemd | 5 | no | a wrapper |
+| `run0` | systemd | 5 | partly | -g, -i, --machine and --property are declined |
 | `runcon` | coreutils | 5 | no |  |
 | `runlevel` | systemd-sysv | 4 | yes |  |
 | `runq` | exim4-daemon-light * | 5 | no |  |
-| `runuser` | util-linux | 5 | no |  |
+| `runuser` | util-linux | 5 | partly | -u is declined |
 | `rview` | vim-tiny | 5 | no | an editor opened for reading |
 | `savelog` | debianutils | 1 | no |  |
 | `scp` | openssh-client | 1 | no | can replace files on both sides |
@@ -648,7 +648,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `sfdisk` | fdisk | 1 | no | -l and -d only read; --no-act only simulates |
 | `sftp` | openssh-client | 1 | no | asks for each step; -b reads a list |
 | `sg` | login | 5 | no |  |
-| `sh` | dash | 5 | no | sh -c can be read |
+| `sh` | dash | 5 | partly | sh -c is looked into, unless bash may read it in another way |
 | `sha1sum` | coreutils | 4 | yes |  |
 | `sha224sum` | coreutils | 4 | yes |  |
 | `sha256sum` | coreutils | 4 | yes |  |
@@ -684,7 +684,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `stdbuf` | coreutils | 5 | no |  |
 | `streamzip` | perl | 4 | yes |  |
 | `stty` | coreutils | 1 | no |  |
-| `su` | util-linux | 5 | no | a wrapper: su -c |
+| `su` | util-linux | 5 | partly | -m, -p, -g, -G and -w are declined |
 | `sulogin` | util-linux | 5 | no |  |
 | `sum` | coreutils | 4 | yes |  |
 | `suspend` | bash (built in) | 4 | yes |  |
@@ -870,7 +870,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 
 <!-- made by make lists: more -->
 
-40 commands: 0 yes, 8 partly, 32 no.
+40 commands: 2 yes, 7 partly, 31 no.
 
 | Command | Package | Kind | Today | Note |
 |---|---|---|---|---|
@@ -878,7 +878,7 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `cargo` | cargo | 5 | no | building runs build.rs |
 | `createdb` | postgresql-client-common | 3 | no |  |
 | `curl` | curl | 5 | no | -o and -O write a file; piped into a shell it runs code |
-| `doas` | opendoas | 5 | partly | a wrapper: options are declined |
+| `doas` | opendoas | 5 | yes |  |
 | `docker` | docker-cli | 3 | no | run, exec and build run other code |
 | `dropdb` | postgresql-client-common | 3 | no |  |
 | `git` | git | 1 | partly | clean, reset --hard, checkout --, restore and branch -D |
@@ -895,14 +895,14 @@ When a file has two names (a hard link), writing to one changes both. The previe
 | `parted` | parted | 1 | no |  |
 | `patch` | patch | 2 | no | --dry-run changes nothing |
 | `pip` | python3-pip | 5 | no | installing can run the package's own code |
-| `pkexec` | pkexec | 5 | no | a wrapper |
+| `pkexec` | pkexec | 5 | yes |  |
 | `podman` | podman | 3 | no | run, exec and build run other code |
 | `psql` | postgresql-client-common | 5 | no | with -c, the statement is in the command |
 | `python` | python3 | 5 | no | on Debian the name is python3; python comes from python-is-python3 |
 | `redis-cli` | redis-tools | 5 | no | FLUSHALL and DEL lose data |
 | `rsync` | rsync | 2 | no | --dry-run changes nothing, but a remote side needs the network |
 | `sqlite3` | sqlite3 | 5 | no | a statement on the command line can be read |
-| `sudo` | sudo | 5 | partly | a wrapper: options such as -u are declined |
+| `sudo` | sudo | 5 | partly | -b, -D, -g, -P, -R, -r, -t, -T and -U are declined |
 | `sudoedit` | sudo | 5 | no |  |
 | `ufw` | ufw | 2 | no | has --dry-run |
 | `unzip` | unzip | 1 | partly | every option; still to come with 0.6: behind sudo -u and the like; archives with a password, -M, -B, -L, -U, -: and -^ are declined |

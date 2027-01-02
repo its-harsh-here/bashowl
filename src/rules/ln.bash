@@ -62,7 +62,7 @@ _owl_ln() {
       --relative) rel=1 ;; --symbolic) sym=1 ;; --no-target-directory) alone=1 ;;
       --target-directory=*)
         (( ${#tdir[@]} )) && { _owl_fails "only one -t is allowed"; return; }
-        tdir=("${f#*=}"); [[ -d $tdir ]] || { _owl_fails "${tdir:-an empty name} is not a folder, so ln will refuse"; return; } ;;
+        tdir=("${f#*=}"); [[ -d $tdir ]] || { _owl_hidden "$tdir" || _owl_fails "${tdir:-an empty name} is not a folder, so ln will refuse"; return; } ;;
     esac
   done
   (( ${#args[@]} )) || { last=fail; return; }
@@ -76,10 +76,10 @@ _owl_ln() {
     dest=${args[-1]}; unset 'src[-1]'
     [[ -d $dest && ! $alone && ! ( $same && -L $dest ) ]] && into=1
   fi
-  [[ $into && $same && -L $dest ]] || [[ ! $into && ${#src[@]} -gt 1 ]] && { _owl_fails "$dest is not a folder, so ln will refuse"; return; }
+  [[ $into && $same && -L $dest ]] || [[ ! $into && ${#src[@]} -gt 1 ]] && { _owl_hidden "$dest" || _owl_fails "$dest is not a folder, so ln will refuse"; return; }
   if [[ ! $into ]]; then
-    [[ $dest == */ || ! $dest ]] && { _owl_fails "${dest:-an empty name} is not a folder, so ln will refuse"; return; }
-    [[ $dest == */* && ! -d ${dest%/*}/ ]] && { _owl_fails "there is no folder ${dest%/*}, so ln will refuse"; return; }
+    [[ $dest == */ || ! $dest ]] && { _owl_hidden "$dest" || _owl_fails "${dest:-an empty name} is not a folder, so ln will refuse"; return; }
+    [[ $dest == */* && ! -d ${dest%/*}/ ]] && { _owl_hidden "${dest%/*}" || _owl_fails "there is no folder ${dest%/*}, so ln will refuse"; return; }
   fi
   many=${#src[@]}; (( many > 1 )) && { _owl_once "${src[@]}" "$dest/." || return; real_src=("${keys[@]}"); }
   for s in "${src[@]}"; do
@@ -103,7 +103,7 @@ _owl_ln() {
         _owl_once "$to" "$t" || return
         if (( ${#reply[@]} == 1 )); then
           if [[ $bak ]]; then [[ $sym ]]; else [[ $inter ]]; fi || { _owl_fails "$s and $t are the same file"; continue; }
-          [[ ! $sym ]] && { asks=$inter; [[ $root || -w $d ]] || _owl_fails "you may not change what is in $d"; continue; }
+          [[ ! $sym ]] && { asks=$inter; _owl_may w "$d" || _owl_fails "you may not change what is in $d"; continue; }
         elif [[ $sym && $force && ! $bak && $(stat -L -c %h -- "$to") == 1 ]]; then _owl_fails "$s and $t are the same file"; continue
         elif [[ ! $sym && ( ! -L $s || $logical ) && ! $bak ]]; then note+=("$t is $s already"); asks=$inter; continue
         elif [[ ! $sym && -L $s && ! $logical && "$(stat -c %d:%i -- "$s")" == "$(stat -c %d:%i -- "$t")" ]]; then why="$s and $t are one link with two names"; return; fi

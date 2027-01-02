@@ -98,7 +98,7 @@ _owl_unzip() {
   [[ $fresh && $over_ == n || $tests && $shows || $newer$fresh && $tests$shows ]] && { _owl_fails "unzip stops with an error: these options do not go together"; return; }
   if [[ -d $f ]]; then _owl_fails "$f is a folder, not an archive"; return; fi
   [[ -f $f ]] || { why="$f is not a plain file, so what is in it is only known once it runs"; return; }
-  if [[ ! -r $f ]]; then if [[ $root ]]; then why="you may not read $f, so I cannot look inside"; else _owl_fails "you may not read $f"; fi; return; fi
+  _owl_read "$f"; case $? in 1) _owl_fails "you may not read $f"; return ;; 2) why="you may not read $f, so I cannot look inside"; return ;; esac
   if [[ $set_ ]]; then
     (( ${#names[@]} + ${#skip[@]} )) && { why="-T with names is not covered yet"; return; }
     timeout -s KILL .2 unzip -Z -h "${f/#-/./-}" &>/dev/null </dev/null || { _owl_fails "$f is not an archive unzip can read"; return; }
@@ -111,7 +111,7 @@ _owl_unzip() {
   local read_=; _owl_unzip_list; [[ $why || $last == fail && ${#nm[@]} -eq 0 && ( ! $given_ || ! $read_ ) ]] && return
   if [[ $given_ ]]; then
     c=${dir%"${dir##*[!/]}"}; c=${c:-/}
-    if [[ -d $c ]]; then [[ -x $c ]] || { why="you may not look inside $c"; return; }
+    if [[ -d $c ]]; then [[ -x $c ]] && _owl_may x "$c" || { why="you may not look inside $c"; return; }
     elif [[ $fresh ]]; then why="$c is not there, and with -f unzip then works in this folder"; return
     elif [[ -e $c || -L $c ]]; then _owl_fails "$c is not a folder, so unzip will stop"; return
     elif [[ $c == */* && ! -d ${c%/*}/ ]]; then _owl_fails "there is no folder ${c%/*}, so unzip will stop"; return

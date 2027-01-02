@@ -43,6 +43,6 @@ _owl_kill() {
   for p in "${t[@]}"; do
     i=($(ps -o etime=,rss=,comm= -p "$p" 2>/dev/null)); (( ${#i[@]} )) || { _owl_fails "there is no process $p"; continue; }
     warn+=("$verb ${i[*]:2} (running ${i[0]}, $(( (i[1] + 512) / 1024 )) MB)")
-    builtin kill -0 "$p" 2>/dev/null || [[ $root ]] || note+=("it belongs to another user, so this needs sudo")
+    if (( me == EUID )); then builtin kill -0 "$p" 2>/dev/null; else (( ! me )) || [[ $(stat -c %u "/proc/$p" 2>/dev/null) == "$me" ]]; fi || note+=("it belongs to another user, so $( [[ $as ]] && echo "$login may not do this" || echo "this needs sudo")")
   done
 }

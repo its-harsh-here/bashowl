@@ -54,7 +54,7 @@ _owl_unlzma() { local un_=1 kind_=lzma; _owl_xz "$@"; }
 _owl_xz() {
   _owl_load gzip && _owl_installed || return
   local w un=$un_ only= force= keep= recurse= quiet= single= form=${kind_:-auto} suffix= pass=() odd= follow= ends out T e i p k file sound
-  local o= look=() order=() deep=() keys=(); local -A now=() had=() hard=() path=()
+  local o= group= groups= look=() order=() deep=() keys=(); local -A now=() had=() hard=() path=()
   if [[ $kind_ ]] && ! [[ $(realpath -- "$(type -P "$cmd")") == */xz ]]; then why="bashowl does not know this version of $cmd"; return; fi
   for w in XZ_DEFAULTS XZ_OPT; do
     _owl_environment "$w" || return
@@ -110,9 +110,10 @@ _owl_xz() {
     if [[ $T && $T != new && ! $force ]]; then _owl_fails "$out exists, so $cmd leaves it alone"; continue
     elif [[ $T == d ]]; then _owl_fails "$out is a folder, so $cmd leaves $p"; continue; fi
     _owl_pack_put || return
+    (( ! me )) || { _owl_load chmod && ! _owl_member "$(stat -L -c %g -- "$p")" && group=1; }   # xz then can't give the new file the same group, and warns
   done
   _owl_pack_end "$cmd" -t "${pass[@]}"
-  [[ $quiet && $last == fail ]] && last=maybe
+  [[ ( $quiet && $last == fail ) || ( $group && $last == ok ) ]] && last=maybe
 }
 _owl_xz_knows() { # lets the real one read these options, with nothing to do. Most take a value, and not every version knows all of them
   local w run=(-zc); [[ $un ]] && run=(--info-memory)

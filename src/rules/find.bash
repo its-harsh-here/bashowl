@@ -129,7 +129,8 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
       list+=("$p")
     done
     (( ${#list[@]} || ! ${#roots[@]} )) || return 0; roots=("${list[@]}")
-    command timeout --foreground 0.2 find "${lead[@]}" "${roots[@]}" "${run[@]}" &>/dev/null </dev/null; case $? in 0) ;; 124) last=unknown ;; *) last=fail ;; esac; return
+    command timeout --foreground 0.2 find "${lead[@]}" "${roots[@]}" "${run[@]}" &>/dev/null </dev/null; case $? in 0) ;; 124) last=unknown ;; *) last=fail ;; esac
+    (( me == EUID )) || [[ $me$last == 0ok ]] || last=maybe; return        # they may not open the same folders as you
   fi
 
   args=("${roots[@]:-.}")
@@ -137,6 +138,7 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
   [[ $mix && $empty_now ]] && bad='-empty with "or" or "not", together with'; [[ $quit && $empty_now ]] && bad='-empty and -quit together with'; [[ $quit && $late ]] && bad='a test and -quit after'
   [[ $hard_late && $mix$quit ]] && hard=1; [[ $mix && $xl ]] && links_matter=-xtype
   [[ $able && ( $mix || ! $only_files ) ]] && links_matter=$able
+  [[ $able ]] && (( me != EUID )) && bad="$able asks about ${login:-root} here, and that with"
   [[ $bad ]] && { why="$bad -delete is not covered yet"; return; }
   for p in "${roots[@]}"; do [[ -e $p || -L $p ]] || _owl_missing "$p"; done; [[ $why ]] && return; [[ $ends && $last == fail ]] && last=maybe    # -quit may come before the missing one
   _owl_real "${args[@]}" || return
@@ -150,7 +152,7 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
     done; done
   fi
   while IFS=$'\t' read -r -d '' t s n p; do
-    [[ $p ]] || { more=1 last=fail; continue; }
+    [[ $p ]] || { more=1 last=fail; (( me == EUID )) || last=maybe; continue; }     # whoever runs it may see more
     (( ${#list[@]} >= BASHOWL_LIMIT )) && { more=1; break; }
     [[ $p == . || ${is[/$p]} ]] && continue; is[/$p]=1
     [[ $hard && ( $t == d || $n != 1 ) ]] && { why="-links counts $p differently once other names of it are gone"; return; }

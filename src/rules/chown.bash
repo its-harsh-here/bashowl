@@ -74,10 +74,11 @@ _owl_owner() {
 
 _owl_chown_one() {
   local nu ng drop=
-  if [[ $rec && $t == d ]] && ! [[ -r $p && -x $p ]]; then
-    if (( ! me )); then (( EUID )) && more=1
+  if [[ $rec && $t == d ]] && ! { [[ -r $p && -x $p ]] && _owl_may rx "$p"; }; then
+    if (( ! me )); then more=1
+    elif _owl_may rx "$p"; then more=1
     else
-      skip=$p; if [[ -r $p ]]; then _owl_empty "$p" || _owl_fails "you may not look inside $p"; else _owl_fails "you may not look inside $p"; return; fi
+      skip=$p; if _owl_may r "$p"; then _owl_empty "$p" || _owl_fails "you may not look inside $p"; else _owl_fails "you may not look inside $p"; return; fi
     fi
   fi
   [[ $link && $opts == *h* ]] && { why="$p is a link, and -h with -$follow is not covered yet"; return; }
@@ -105,9 +106,8 @@ _owl_chown_one() {
 
 _owl_change_owner() { # for chown, and for chgrp with group set
   _owl_load chmod || return; needs=checked
-  local w opts uid= gid= from= from_u= from_g= rec= follow=P groups= theirs=0 their= gives=0 dropped=0 drops= me=$EUID
+  local w opts uid= gid= from= from_u= from_g= rec= follow=P groups= theirs=0 their= gives=0 dropped=0 drops=
   local -A val=()
-  [[ $root ]] && me=0
   _owl_all "$@" && _owl_options cvfhRHLP "recursive/R changes/c verbose/v silent/f quiet/f dereference/D no-dereference/h preserve-root/p no-preserve-root/n reference/r: from/F:" "${reply[@]}" || return
   _owl_twice F && return
   if [[ $group && $opts == *F* && $(LC_ALL=C command chgrp --help 2>/dev/null) != *--from=* ]]; then

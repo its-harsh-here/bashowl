@@ -87,18 +87,18 @@ _owl_touch() {
   [[ $opts == *[dtr]* ]] || { [[ $opts == *a* && $opts != *m* || $opts == *m* && $opts != *a* ]] || both=1; }   # both times, to now
   _owl_enough; _owl_real "${args[@]}" || return
   for a in "${args[@]}"; do
-    (( i++ )); [[ $a == - ]] && continue                                              # this means the output, mostly the terminal
+    (( i++ )); [[ $a == - ]] && { [[ $as ]] && last=maybe; continue; }                                              # this means the output, mostly the terminal
     if [[ $opts == *h* ]]; then
       f=$a fresh=; [[ -e $a || -L $a ]] || { _owl_hidden "$a" && return; [[ $opts == *c* ]] || _owl_missing "$a"; continue; }
     elif [[ $opts == *c* && ! -e $a ]]; then _owl_hidden "$a" && return; _owl_blocked "$a"; continue
     elif [[ -e $a && ! -L $a ]]; then f=$a fresh=                          # the same as _owl_target says, but faster
     else _owl_target "$a" "${real[i]}" || { [[ $why ]] && return; continue; }; fi
     if [[ $fresh ]]; then [[ ${made[${real[i]}]} ]] || make+=("$f"); made[${real[i]}]=1; continue; fi
-    if (( EUID )) && [[ ! $root ]]; then
-      if [[ $opts == *h* && -L $f ]]; then w=; [[ $(stat -c %u -- "$f") == "$EUID" ]] && w=1; elif [[ -O $f ]]; then w=1; else w=; [[ $both && -w $f ]] && w=1; fi
+    if (( me )); then
+      if [[ $opts == *h* && -L $f ]]; then w=; [[ $(stat -c %u -- "$f") == "$me" ]] && w=1; elif _owl_owns "$f"; then w=1; else w=; [[ $both ]] && _owl_may w "$f" && w=1; fi
       [[ $w ]] || { _owl_fails "$f belongs to someone else, so touch will refuse it"; continue; }
     fi
-    if [[ ! -w $f && ! -L $f && ! $sudo ]] && (( ! EUID || 8#$(stat -c %a -- "$f") & 0200 )); then why="$f cannot be changed: its disk is read-only, or the file is locked"; return; fi
+    if [[ ! -L $f ]] && ! _owl_may w "$f" && (( ! me || 8#$(stat -c %a -- "$f") & 0200 )); then why="$f cannot be changed: its disk is read-only, or the file is locked"; return; fi
     [[ $at && $at -ef $f && $opts != *h* || ${made[${real[i]}]} ]] || l+=("$f")
     [[ $opts == *h* ]] || made[${real[i]}]=1
   done

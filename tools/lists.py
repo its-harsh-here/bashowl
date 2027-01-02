@@ -18,7 +18,7 @@ KINDS = {
 }
 STATUS = ('yes', 'partly', 'no')
 # src/engine.bash steps over these and looks at the command behind them, so they have no file in src/rules/
-IN_FRONT = {'builtin', 'command', 'doas', 'env', 'nohup', 'sudo'}
+IN_FRONT = {'builtin', 'command', 'env', 'nohup'}
 
 
 def read():

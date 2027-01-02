@@ -47,7 +47,7 @@ _owl_new() {
 _owl_new_mode() { # the mode after -m, for a file
   local new mc=(); [[ $opts == *m* ]] || return 0
   _owl_mode "${val[m]}" || { _owl_fails "${val[m]:-an empty word} is not a mode, so $cmd will refuse"; return 1; }
-  _owl_adjust 438 0 $(( 8#$(umask) )); (( new <= 0777 )) || { _owl_fails "$cmd takes only r, w and x in a mode"; return 1; }
+  _owl_umask_for || return; _owl_adjust 438 0 $mask; (( new <= 0777 )) || { _owl_fails "$cmd takes only r, w and x in a mode"; return 1; }
 }
 
 _owl_mkfifo() {

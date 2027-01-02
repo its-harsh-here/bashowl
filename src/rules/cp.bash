@@ -67,10 +67,14 @@ _owl_cp() {
     P/no-dereference p/ /preserve:: /no-preserve: /parents /path rR/recursive /reflink:: /remove-destination /sparse: /strip-trailing-slashes
     s/symbolic-link S:/suffix: t:/target-directory: T/no-target-directory u/update:: v/verbose /keep-directory-symlink x/one-file-system
     Z/context::' "$@" || return
-  local lead= compare= copy_contents= mounted= mounts=(); _owl_has '' copy-contents && copy_contents=1
+  local lead= compare= copy_contents= mounted= mounts=() keeps= foreign= p; _owl_has '' copy-contents && copy_contents=1
   _owl_has '' context && [[ -e /sys/fs/selinux/enforce && "${flags[*]}" == *--context=* ]] && { why="--context is not covered yet"; return; }
   _owl_place cp
-  [[ ! $why && ! $root ]] && (( EUID )) && ! _owl_has '' attributes-only && ! _owl_keeps_mode && _owl_loses_rights
+  [[ $keeps && ! $why ]] && (( me )) && for p in "${over[@]:n[1]}"; do      # a file that is written into keeps its owner, and only that one may do the rest
+    [[ ! ${swap[$p]} ]] && ! _owl_owns "$p" && _owl_may w "$p" && { foreign=$p; break; }
+  done
+  [[ $foreign ]] && _owl_fails "$foreign belongs to someone else, so cp can't keep the permissions or dates there"
+  [[ ! $why ]] && (( me )) && ! _owl_has '' attributes-only && ! _owl_keeps_mode && _owl_loses_rights
 }
 _owl_keeps_mode() { # do the copies get the permissions of the sources?
   local f keep=; for f in "${flags[@]}"; do

@@ -71,8 +71,8 @@ _owl_shred() {
     t=${full[at]} real=${reals[at]}
     [[ ${gone[$t]} ]] && { _owl_fails "$p is gone by then"; continue; }
     [[ $remove && ${gone[$real]} ]] || [[ ${gone[$real]} ]] && { why="$p leads to something that is gone by then"; return; }
-    if [[ ! -w $p && ! $root ]] && (( EUID )); then
-      [[ $force && -O $p ]] || { _owl_fails "you may not write to $p"; continue; }
+    if (( me )) && ! _owl_may w "$p"; then
+      [[ $force ]] && _owl_owns "$p" || { _owl_fails "you may not write to $p"; continue; }
     fi
     [[ $remove ]] && _owl_mounted "$p" && { held[$t]=1; _owl_fails "$p is attached from somewhere else, so shred cannot delete it"; }
     [[ -b $p ]] && warn+=("this wipes the whole disk $p")

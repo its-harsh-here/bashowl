@@ -147,6 +147,7 @@ _owl_pack_start() { # looks up the names in args, in one go, and with recurse wh
   for p in "${args[@]}"; do [[ $p == - ]] && { (( ${#args[@]} > 1 )) && why="- among other names is not covered yet"; args=(); _owl_pack_input; return 1; }; done
   _owl_once "${args[@]}" || return
   if [[ $recurse ]]; then
+    [[ $force ]] && (( ${#args[@]} > 1 )) && { _owl_pack_apart || return; }
     for i in "${!args[@]}"; do
       p=${args[i]}
       if [[ -d $p && ( ! -L $p || $force ) && ${#a[@]} -lt 500 ]]; then
@@ -166,6 +167,14 @@ _owl_pack_start() { # looks up the names in args, in one go, and with recurse wh
   readarray -t r < <(stat -c %h -- "${f[@]}" 2>/dev/null)
   (( ${#r[@]} == ${#f[@]} )) || { why="these files could not be looked up"; return 1; }
   for i in "${!r[@]}"; do [[ ${r[i]} == 1 ]] || hard[${f[i]}]=1; done
+}
+_owl_pack_apart() { # with -r and -f it also goes through links to folders, so two names can lead to the same files
+  local p i k; for i in "${!args[@]}"; do
+    p=${args[i]}; [[ -L ${p%"${p##*[!/]}"} && -d $p ]] || continue; p=$(realpath -- "$p")
+    for k in "${!args[@]}"; do
+      [[ $i == "$k" || $p/ != "${keys[k]}"/* && ${keys[k]}/ != "$p"/* && ! ${args[k]} -ef $p ]] || { why="${args[i]} and ${args[k]} lead to the same files"; return 1; }
+    done
+  done
 }
 _owl_pack_screen() { # does its output go to the screen?
   local i; [[ $sep == '|'* && $sep != '||' ]] && return 1
@@ -187,9 +196,8 @@ _owl_pack_source() { # goes-through-links quiet-about-links : can it read p, a r
   esac
   if [[ -d $q ]]; then _owl_fails "$p is a folder, so $cmd skips it"; return 1
   elif [[ ! -f $q ]]; then _owl_fails "$p is not a regular file, so $cmd skips it"; return 1
-  elif [[ ! -r $q ]]; then
-    if [[ ! $root ]]; then _owl_fails "you may not read $p"; return 1; elif [[ $un ]]; then why="you may not read $p, so I cannot look inside"; return 1; fi
   fi
+  _owl_read "$p"; case $? in 1) _owl_fails "you may not read $p"; return 1 ;; 2) [[ ! $un ]] || { why="you may not read $p, so I cannot look inside"; return 1; } ;; esac
   file=$q
 }
 _owl_pack_plain() { # what-else : most skip a file with a second name, and one with the sticky bit
@@ -247,8 +255,8 @@ _owl_pack_reads() { # tool options... : it only writes to the screen or a pipe. 
     if [[ $recurse && -d $p || $1 == zstd* && -L $p && ! $force ]]; then last=maybe; return
     elif [[ ! -e $p ]]; then _owl_missing "$p"; return
     elif [[ -d $p ]]; then _owl_fails "$p is a folder, so $cmd skips it"; return
-    elif [[ ! -f $p || ! -r $p && $root ]]; then last=maybe; return
-    elif [[ ! -r $p ]]; then _owl_fails "you may not read $p"; return
+    elif [[ ! -f $p ]] || { [[ ! -r $p ]] && _owl_may r "$p"; }; then last=maybe; return
+    elif ! _owl_may r "$p"; then _owl_fails "you may not read $p"; return
     elif [[ $1 == bzip2 && ! $un && $p == *@(.bz2|.bz|.tbz2|.tbz) ]]; then _owl_fails "$p already ends in .${p##*.}, so $cmd refuses"; return; fi
     [[ $only == c && -L $p ]] && a[i]=$(realpath -- "$p")
   done

@@ -139,7 +139,7 @@ _owl_zstd() {
       [flo])
         [[ $out -ef $p ]] && { why="$out and $p are the same file"; return; }
         [[ $T == o || ! -e $out ]] && { why="$out is not a regular file, and not every zstd does the same then"; return; }
-        [[ $root || -r $out ]] || { why="you may not read $out, and some versions of zstd then leave it alone"; return; }
+        _owl_may r "$out" || { why="you may not read $out, and some versions of zstd then leave it alone"; return; }
         [[ $force ]] || _owl_zstd_asks "$out" || { [[ $why ]] && return; continue; } ;;
     esac
     _owl_pack_put || return
@@ -174,7 +174,7 @@ _owl_zstd_one() { # -o with several files: all go into one
   [[ $force && $keep ]] || { why="not every zstd does the same with several files and -o here"; return; }
   for p in "${args[@]}"; do
     [[ $p == "$to" || $p -ef $to ]] && { why="$to is also among the files $cmd reads"; return; }
-    [[ -f $p && -r $p ]] || { why="$p cannot be read, and then $to holds only the others"; return; }
+    [[ -f $p ]] && _owl_read "$p" || { why="$p cannot be read, and then $to holds only the others"; return; }
     look+=("$p")
   done
   keep=1 out=$to p=$to now[$to]=new order=("$to") path[$to]=$to; [[ -e $to ]] && had[$to]=1

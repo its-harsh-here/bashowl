@@ -115,7 +115,7 @@ _owl_walk() {
     if (( ++count > BASHOWL_LIMIT )); then more=1; [[ $last == fail ]] || last=maybe; break; fi
     top= link=; if [[ $d == 0 ]]; then top=1 skip= ; (( k++ )); elif [[ $skip && $p == "${skip%/}"/* ]]; then continue; fi
     [[ $t != l && ( $top || $follow == L ) && -L $p ]] && link=1
-    if [[ $t == f && ! $link && ${like[$m,$u,$g]} && ! ${been[$ino]} ]] && [[ -w $p || ${like[$m,$u,$g]} == - ]]; then
+    if [[ $t == f && ! $link && ${like[$m,$u,$g]} && ! ${been[$ino]} ]] && { [[ ${like[$m,$u,$g]} == - ]] || _owl_may w "$p"; }; then
       if [[ ! ${shut[*]} ]]; then
         been[$ino]=1; [[ ${like[$m,$u,$g]} == - ]] || { chg+=("$p") ways+=("${like[$m,$u,$g]}") kind[$p]=f size[$p]=$s; }
         continue
@@ -168,7 +168,7 @@ _owl_chmod_one() {
     been[$ino]=1; [[ $link ]] || (( new & 06000 )) || { like[$sig]=-; (( new != m )) && like[$sig]=$what; }
   fi
   [[ $t == d ]] || return
-  w=; if (( ! me )); then [[ $rec && ( $EUID -ne 0 ) && ! ( -r $p && -x $p ) ]] && more=1; return; fi
+  w=; if (( ! me )); then [[ $rec && ! ( -r $p && -x $p ) ]] && more=1; return; fi
   if [[ $u == "$me" ]]; then
     (( new & 0100 )) || { if [[ $top ]]; then w=${real[k]}; else w=$(realpath -- "$p"); fi; shut[${w:-/}]=$p; w=1; }
     (( new & 0400 )) || w=2
@@ -176,7 +176,8 @@ _owl_chmod_one() {
     if [[ $w ]]; then
       skip=$p; [[ $w == 1 ]] && _owl_empty "$p" || _owl_fails "$( (( new != old )) && echo "this closes $p to you too, so" || echo "$p is closed to you, so") chmod cannot go inside"
     elif [[ ! -r $p || ! -x $p ]]; then more=1; fi                          # it opens by then, but for now nobody can look inside
-  elif [[ $rec && ! ( -r $p && -x $p ) ]]; then skip=$p; _owl_fails "you may not look inside $p"; fi
+  elif [[ $rec ]] && ! _owl_may rx "$p"; then skip=$p; _owl_fails "you may not look inside $p"
+  elif [[ $rec && ! ( -r $p && -x $p ) ]]; then more=1; fi
 }
 _owl_through() { # path : does it lead through a folder that is closed by then, by way of a link or ..?
   local d=$1 f
@@ -186,9 +187,9 @@ _owl_through() { # path : does it lead through a folder that is closed by then, 
   return 1
 }
 _owl_stuck() { # something you could change, but not written to either: a read-only disk, or a file locked with chattr
-  [[ ! -w $p && $t != l ]] && (( EUID == 0 || u == EUID && m & 0200 )) && why="$p cannot be changed: its disk is read-only, or the file is locked"
+  [[ $t != l ]] && (( me == 0 || u == me && m & 0200 )) && ! _owl_may w "$p" && why="$p cannot be changed: its disk is read-only, or the file is locked"
 }
-_owl_member() { [[ $groups ]] || groups=" $(command id -G) "; [[ $groups == *" $1 "* ]]; }   # are you in this group?
+_owl_member() { [[ $groups ]] || _owl_groups; [[ $groups == *" $1 "* ]]; }   # are you in this group?
 _owl_can() { # the number of a right, from capabilities(7). Has root got it? 0 yes, 1 only for what belongs to its container, 2 no
   local k v w
   while read -r k v; do [[ $k == CapBnd: ]] && break; done 2>/dev/null </proc/self/status
@@ -206,9 +207,8 @@ _owl_others() { # how many files belong to others
 
 _owl_chmod() {
   needs=checked what='permissions on'
-  local w open= mode= modeopt= only= opts words=() mc=() rec= follow=H here=$PWD groups= theirs=0 their= odd= me=$EUID mask=$(( 8#$(umask) )) order=() ino old
+  local w open= mode= modeopt= only= opts words=() mc=() rec= follow=H here=$PWD groups= theirs=0 their= odd= mask order=() ino old
   local -A val=() shut=() now=() done=() same=() odds=() first=() path=()
-  [[ $root ]] && me=0 mask=$(( mask | 022 ))                                # sudo adds 022 to the umask
   _owl_all "$@" || return
   for w in "${reply[@]}"; do                                               # the mode is the first name, or something like -x anywhere
     if [[ ! $only && $w == -?* && $w != -- && $w != *[!-+=,ugoarwxXst0-7]* ]]; then modeopt=1 mode+=${mode:+,}$w
@@ -228,7 +228,7 @@ _owl_chmod() {
     _owl_mode "$mode" || { _owl_fails "${mode:-an empty word} is not a mode, so chmod will refuse"; return; }
   fi
   (( ${#args[@]} )) || { last=fail; return; }
-  w=${opts//[!hD]/}; w=${w: -1}; opts=${opts//[hD]/}$w; w=${opts//[!HLP]/}    # the last one counts
+  _owl_umask_for || return; w=${opts//[!hD]/}; w=${w: -1}; opts=${opts//[hD]/}$w; w=${opts//[!HLP]/}    # the last one counts
   if [[ $opts == *R* ]]; then
     rec=-noleaf; follow=${w: -1}; follow=${follow:-H}
     [[ $follow == P && $opts == *D* ]] && { _owl_fails "chmod -R --dereference needs -H or -L"; return; }

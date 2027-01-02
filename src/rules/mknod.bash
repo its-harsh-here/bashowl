@@ -51,7 +51,7 @@ _owl_mknod() {
   fi
   n=${#make[@]}; _owl_new "${args[0]}"; [[ $why || ${args[1]} == p* ]] && return
   (( ${#make[@]} > n )) || return 0
-  if (( EUID )) && [[ ! $root ]]; then make=("${make[@]:0:n}"); _owl_fails "only root may make a device"; return; fi
+  if (( me )); then make=("${make[@]:0:n}"); _owl_fails "only root may make a device"; return; fi
   _owl_can 27; case $? in
     1) why="in a container like this one, root may not be allowed to make a device"; return ;;
     2) make=("${make[@]:0:n}"); _owl_fails "in this container, not even root may make a device"; return ;;

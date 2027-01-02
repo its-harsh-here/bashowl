@@ -34,7 +34,7 @@ _owl_dd() {
   done
   args=(${to:+"$to"} ${from:+"$from"})
   [[ $from && ! -e $from ]] && { _owl_missing "$from"; return; }
-  [[ $from && ! -r $from && ! $root ]] && { _owl_fails "you may not read $from, so dd will stop"; return; }
+  [[ $from ]] && ! _owl_may r "$from" && { _owl_fails "you may not read $from, so dd will stop"; return; }
   [[ $to ]] || { [[ $sync ]] && last=maybe; [[ -d $from && ! $none ]] && last=fail; return 0; }
   if [[ -L $to ]]; then [[ -e $to ]] || { why="$to is a broken link"; return; }; to=$(realpath -- "$to"); to=${to#"$PWD"/}; fi
   if [[ -b $to ]]; then i=($(lsblk -dno SIZE,MODEL -- "$to" 2>/dev/null)); warn+=("writes over the disk $to (${i[*]:-size unknown})")

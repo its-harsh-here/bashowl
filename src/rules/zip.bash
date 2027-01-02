@@ -154,17 +154,17 @@ _owl_zip() {
   if [[ -d $to ]]; then _owl_fails "$to is a folder, so zip cannot write to it"; return
   elif [[ ! -d $v ]]; then _owl_fails "there is no folder $v, so zip cannot write $to"; return
   elif [[ -e $to && ! -f $to ]]; then why="$to is not a plain file"; return
-  elif [[ ! $root && -e $to && ! -w $to ]]; then _owl_fails "you may not change $to, so zip will stop"; return
-  elif [[ ! $root && ! ( -w $v && -x $v ) ]]; then
+  elif [[ -e $to ]] && ! _owl_may w "$to"; then _owl_fails "you may not change $to, so zip will stop"; return
+  elif ! _owl_may wx "$v"; then
     if [[ $temp || $grow ]]; then why="you may not change what is in $v"; else _owl_fails "you may not put a file in $v, so zip will stop"; fi; return
   fi
-  [[ $temp && ! ( -d $temp && -w $temp && -x $temp ) ]] && { why="zip cannot use $temp for its temporary file"; return; }
+  [[ $temp ]] && ! { [[ -d $temp ]] && _owl_may wx "$temp"; } && { why="zip cannot use $temp for its temporary file"; return; }
   [[ $test_ ]] && ! type -P unzip >/dev/null && { why="-T needs unzip, which is not installed here"; return; }
   _owl_zip_read || return
   args=("$f" "$to" "${names[@]}")
   [[ -L $to ]] && { to=$(realpath -- "$to"); to=${to#"$PWD"/}; }
   if [[ ! -e $to ]]; then make+=("$to"); elif [[ $out ]]; then over+=("$to"); else chg+=("$to") what='what is in'; fi
-  needs=checked; [[ -e $to && ! -w $to && ! $root ]] && { why="you may not change $to"; return; }
+  needs=checked; [[ -e $to ]] && ! _owl_may w "$to" && { why="you may not change $to"; return; }
   if [[ $del_ ]]; then printf -v w '  %s' "${nm[@]:0:5}"; note+=("takes out of it: ${w:2}$( (( total > 5 )) && echo "  and $(( total - 5 )) more")"); fi
   [[ $gone && ! $del_ ]] && { _owl_zip_gone || return; }
   swap[$to]=1
@@ -222,13 +222,13 @@ _owl_zip_list() { # which files it would take, or take out, into nm. The real zi
   fi
 }
 _owl_zip_read() { # may it read all of them?
-  local p shut=; (( ${#names[@]} > 1 )) && for p in "${names[@]}"; do [[ $p == */ && -L ${p%/} ]] && { why="$p is a link to a folder, and zip may take it for two things with one name"; return 1; }; done
+  local p r shut=; (( ${#names[@]} > 1 )) && for p in "${names[@]}"; do [[ $p == */ && -L ${p%/} ]] && { why="$p is a link to a folder, and zip may take it for two things with one name"; return 1; }; done
   [[ $del_ || ! $deep && ${#names[@]} -eq 0 ]] && return
-  for p in "${nm[@]:0:BASHOWL_LIMIT}"; do [[ -e $p || -L $p ]] || p=/$p; [[ -e $p && ! -r $p && ! -L $p ]] && { shut=$p; break; }; done
+  for p in "${nm[@]:0:BASHOWL_LIMIT}"; do [[ -e $p || -L $p ]] || p=/$p; [[ -e $p && ! -L $p ]] || continue; _owl_read "$p"; r=$?; (( r )) && { shut=$p; break; }; done
   [[ $shut ]] || return 0
   [[ $gone ]] && { why="you may not read $shut, and zip then leaves some files where they are"; return 1; }
   [[ $test_ ]] && { why="you may not read $shut, and with -T zip may then change nothing"; return 1; }
-  [[ $root ]] || _owl_fails "you may not read $shut, so zip leaves that out"; return 0
+  (( r == 2 )) || _owl_fails "you may not read $shut, so zip leaves that out"; return 0
 }
 _owl_zip_gone() { # -m deletes the files it took, and then the folders that are empty. With -D it takes no folders, and leaves them
   local p q d= files=() dirs=() l=() abs=() x; local -A away=() tried=()
@@ -251,13 +251,13 @@ _owl_zip_gone() { # -m deletes the files it took, and then the folders that are 
       [[ $(realpath -m -- "$to") == "$q"/* ]] && continue
       [[ $p == . || $p == */. || $p == .. || $p == */.. ]] && continue
       while IFS= read -r -d '' x; do [[ ${away[$q/$x]} ]] || continue 2; done < <(find "${p/#-/./-}/" -mindepth 1 -maxdepth 1 -printf '%f\0' 2>/dev/null)
-      [[ -r $p ]] || { why="you may not look inside $p"; return 1; }
+      _owl_read "$p" || { why="you may not look inside $p"; return 1; }
       away[$q]=1; files+=("$p"); kind[$p]=d
     done
   fi
-  [[ $root ]] || for p in "${files[@]}"; do                                 # zip only warns about what it cannot delete
-    q=$(realpath -s -- "$p"); q=${q%/*}; q=${q:-/}
-    [[ -w $q && -x $q && ( ! -k $q || -O $q || -O $p ) ]] || { why="you may not delete $p, and zip only says so after it has packed it"; return 1; }
+  (( ! me )) || for p in "${files[@]}"; do                                 # zip only warns about what it cannot delete
+    q=$(realpath -s -- "$p"); q=${q%/*}; [[ $p == /* || $q/ != "$PWD"/* ]] || { q=${q#"$PWD"}; q=.$q; }; q=${q:-/}   # they may be able to go on from here, but not get here
+    _owl_may wx "$q" && { [[ ! -k $q ]] || _owl_owns "$q" || _owl_owns_name "$p"; } || { why="you may not delete $p, and zip only says so after it has packed it"; return 1; }
   done
   del+=("${files[@]}"); args+=("${files[@]}")
   (( ${#files[@]} )) && note+=("the archive holds what was in the old files")

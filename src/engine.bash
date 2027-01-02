@@ -15,7 +15,8 @@
 _owl_expand() {
   reply=(); bashowl expand "$@"
   case $? in
-    0) return 0 ;; 2) why=quiet ;;                                    # a quote is still open: wait for more
+    0) if [[ $inner && $1 == *[*?[]* ]] && (( base_me != EUID )); then _owl_unseen "$1" || return; fi; return 0 ;;
+    2) why=quiet ;;                                    # a quote is still open: wait for more
     3) why="${1:0:30} is not set, so bash will stop (set -u is on)" ;;
     *) why="${1:0:30} is only known once it runs" ;;
   esac
@@ -60,13 +61,13 @@ _owl_only() {
 }
 
 # _owl_options SHORT LONG words... : reads options the way getopt does, for commands where an option takes a word with it. The words are
-# already expanded. SHORT is as in getopt, "cm:v". LONG names the letter each long option stands for, "mode/m: verbose/v context/Z::".
+# already expanded. SHORT is as in getopt, "cm:v", and with a + in front, options end at the first name. LONG names the letter each long option stands for, "mode/m: verbose/v context/Z::".
 # opts gets the letters in the order they were given, val[x] the word that came with x, and args the rest.
 _owl_options() {
   local s=$1 l=$2 w f k h only= need=; shift 2; args=() opts= val=()
   for w in "$@"; do
     if [[ $need ]]; then val[$need]=$w need=
-    elif [[ $only || $w != -?* ]]; then args+=("$w")
+    elif [[ $only || $w != -?* ]]; then args+=("$w"); [[ $s == +* ]] && only=1
     elif [[ $w == -- ]]; then only=1
     elif [[ $w == --* ]]; then
       f=${w%%=*} k= h=; for h in $l help/- version/-; do                 # a long option may be cut short, as long as only one fits
@@ -90,6 +91,7 @@ _owl_options() {
       done
     fi
   done
+  [[ $need && $s == +* ]] && { hungry=1; return 1; }
   [[ ! $need ]] || { _owl_fails "$cmd stops with an error: -$need needs a word after it"; return 1; }
 }
 _owl_twice() { # letter : for an option whose every word is checked, while only the last one counts
@@ -168,7 +170,7 @@ _owl_environment() { # name : what the command finds under this name in its envi
   reply=()
   [[ $given == *" $1 "* ]] && { why="$1 is set just for this command"; return 1; }
   [[ -v $1 && ${!1@a} == *x* ]] || return 0
-  [[ $root ]] && { why="sudo may not pass $1 on"; return 1; }
+  [[ $scrub ]] && { why="$scrub may not pass $1 on"; return 1; }
   reply=("${!1}")
 }
 
@@ -177,7 +179,7 @@ _owl_blind() { # sentence : this part of the line has no preview, but the others
   local b; for b in "${blind[@]}"; do [[ $b == "$1" ]] && return; done; blind+=("$1")
 }
 _owl_hidden() { # a name that seems not to be there: or may you only not look? Then nobody knows
-  local d=$1; while [[ ! -e $d && $d == */* ]]; do d=${d%/*}; [[ -d ${d:-/} && ! -x ${d:-/} ]] && { why="you may not look inside ${d:-/}"; return; }; done
+  local d=$1; while [[ ! -e $d && $d == */* ]]; do d=${d%/*}; [[ -d ${d:-/} ]] && ! { [[ -x ${d:-/} ]] && _owl_may x "${d:-/}"; } && { why="you may not look inside ${d:-/}"; return; }; done
   return 1
 }
 _owl_missing() { # a name that is not there: is it a pattern that matched nothing?
@@ -185,24 +187,28 @@ _owl_missing() { # a name that is not there: is it a pattern that matched nothin
   if [[ ! $1 ]]; then _owl_fails "an empty name does not exist"; elif [[ $1 == *[*?[]* ]]; then _owl_fails "nothing matches $1"; else _owl_fails "$1 does not exist"; fi
 }
 _owl_opens() { # names... : files that a command opens for writing before it does anything else. Fails at the first one it cannot open
-  local f d l=() keys=() bad=
+  local f d w l=() keys=() bad=
   for f in "$@"; do
-    [[ $f == /dev/std@(out|err) ]] && continue
+    [[ $f == /dev/std@(out|err) ]] && continue; w=$f
     if [[ -L $f ]]; then [[ -e $f ]] || { why="$f is a broken link"; return 1; }; f=$(realpath -- "$f"); f=${f#"$PWD"/}; fi
     d=.; [[ $f == */* ]] && d=${f%/*} && d=${d:-/}
     if [[ ! $f ]]; then bad="a file to write to has no name"
     elif [[ ! -d $d ]]; then _owl_hidden "$d" && return 1; bad="there is no folder $d"
     elif [[ -d $f ]]; then bad="$f is a folder"
     elif [[ -c $f || -b $f || -p $f ]]; then continue
-    elif [[ $root && ! -x $d ]]; then why="you may not look inside $d"; return 1
-    elif [[ ! $root ]] && { [[ ! -x $d ]] || { [[ -e $f ]] && [[ ! -w $f ]]; } || { [[ ! -e $f ]] && [[ ! -w $d ]]; }; }; then bad="you may not write to $f"; fi
+    elif [[ ! -x $d ]] && _owl_may x "$d"; then why="you may not look inside $d"; return 1
+    elif ! if [[ -e $f ]]; then _owl_may w "$w"; else _owl_may wx "$d"; fi; then bad="you may not write to $f"; fi
     [[ $bad ]] && break; l+=("$f")
   done
   _owl_once "${l[@]}" || return
   for f in "${reply[@]}"; do if [[ -e $f ]]; then over+=("$f"); else make+=("$f"); fi; done
   [[ ! $bad ]] || { _owl_fails "$bad, so $cmd stops"; return 1; }
 }
-_owl_empty() { [[ -z $(find "${1/#-/./-}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]]; }
+_owl_listed() { [[ -r $1 ]] || { why="you may not look inside $1"; return 1; }; }     # folder : can you see which names are in it? What sudo sees doesn't help
+_owl_empty() { # folder
+  _owl_listed "$1" || return
+  [[ -z $(find "${1/#-/./-}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]]
+}
 
 # Lists everything under the given paths into found, stopping at the limit. With flat set, only the paths themselves.
 # walk=-L goes through links, and stay_on=-xdev doesn't go into other disks.
@@ -245,6 +251,33 @@ _owl_split() { # path : its folder into q, its last part into p
   if [[ $p == */* ]]; then q=${p%/*}/ p=${p##*/}; else q=./; fi
 }
 
+# ---- Who runs it ----
+# me is the user id a command runs as: yours, 0 behind sudo, or another one behind sudo -u NAME. Then as has the groups of that user, and login
+# the name. root is set behind sudo and the like when they make the command root's.
+
+_owl_may() { # rights path : may whoever runs this command do that? Rights are r, w and x. Ask this, and not [[ -w $file ]], which is only about you
+  if [[ $as ]]; then
+    bashowl may "$1" "$me" "$as" "$2"; case $? in 0) return 0 ;; 1) theirs_not=1 ;; *) why="bashowl can't see what $login may do with $2" ;; esac; return 1
+  fi
+  (( me || EUID == 0 )) || return 0
+  [[ ( $1 != *r* || -r $2 ) && ( $1 != *w* || -w $2 ) && ( $1 != *x* || -x $2 ) ]]
+}
+_owl_read() { _owl_may r "$1" || return 1; [[ -r $1 ]] || return 2; }      # file : may they read it? 0 yes, 1 no, 2 yes, but you may not, so bashowl can't look
+_owl_owns() { if [[ $as ]]; then bashowl may o "$me" "$as" "$1"; else [[ -O $1 ]]; fi; }     # path : does it belong to whoever runs this command?
+_owl_groups() { groups=" ${as:-$(command id -G)} "; }                     # the groups of whoever runs this command, the main one first for others
+_owl_umask() { # fills mask with the umask the command gets
+  mask=$(( 8#$(umask) )); [[ $masked ]] || return 0
+  case $masked in
+    22) mask=$(( mask | 022 )) ;;                                        # sudo adds 022 to yours
+    022) mask=$(( 022 )) ;;                                              # run0 starts from nothing
+    *) [[ $masked == mine ]] && (( mask == 022 )) || { why="bashowl can't know the umask $cmd gets there"; return 1; } ;;     # some systems keep yours, others set 022
+  esac
+}
+
+_owl_umask_for() { # the same, after _owl_mode. Only a mode such as +x, without u, g, o or a, depends on it
+  local i; mask=$(( 8#$(umask) )); for (( i = 1; i < ${#mc[@]}; i += 5 )); do (( mc[i] )) || { _owl_umask; return; }; done
+}
+
 # ---- 2. What each command would do ------------------------------------------------------------------
 # That is in rules/NAME.bash, one file for each command, and it is read only when that command is in the line.
 # Its function _owl_NAME fills: del, over, make, chg, moved, back (paths) and warn, note (sentences). back has pairs, like moved: a file, and
@@ -266,22 +299,30 @@ _owl_allowed() {
   case $needs in
     folder) in+=("${over[@]:n[1]}" "${chg[@]:n[3]}") ;;
     checked) self=("${over[@]:n[1]}") ;;
-    owner) for p in "${chg[@]:n[3]}"; do [[ -O $p ]] || { why="$p belongs to someone else"; return; }; done ;;
+    owner) for p in "${chg[@]:n[3]}"; do _owl_owns "$p" || { why="$p belongs to someone else"; return; }; done ;;
     *) self=("${over[@]:n[1]}" "${chg[@]:n[3]}") ;;
   esac
+  if [[ $as ]]; then                                                       # a name you can see may be out of reach for them
+    for p in "${args[@]}"; do
+      [[ $p == */* || -e $p || -L $p ]] || continue; p=${p%"${p##*[!/]}"}; d=.; [[ $p == */* ]] && d=${p%/*} && d=${d:-/}
+      [[ ${seen[$d]} ]] || { seen[$d]=1; [[ -d $d ]] && ! _owl_may x "$d" && { why="$login may not look inside $d"; [[ $d == . ]] && why="$login may not look inside this folder"; return; }; }
+    done; seen=()
+  fi
   for p in "${self[@]}"; do
     [[ ${swap[$p]} ]] && { in+=("$p"); continue; }
-    [[ -w $p ]] && continue
+    _owl_may w "$p" && continue
     if [[ $needs == either ]]; then in+=("$p"); else why="you may not change $p"; return; fi
   done
   for p in "${in[@]}"; do
     p=${p%"${p##*[!/]}"}; d=.; [[ $p == */* ]] && d=${p%/*} && d=${d:-/}
     if [[ ! ${seen[$d]} ]]; then
-      seen[$d]=1; [[ -d $d && ! ( -w $d && -x $d ) ]] && { [[ $d == . ]] && d="this folder"; why="you may not change what is in $d"; return; }
+      seen[$d]=1; [[ -d $d ]] && ! _owl_may wx "$d" && { [[ $d == . ]] && d="this folder"; why="you may not change what is in $d"; return; }
     fi
-    [[ -k $d && ( -e $p || -L $p ) && ! -O $p && ! -O $d ]] && { why="$p belongs to someone else"; return; }
+    [[ -k $d && ( -e $p || -L $p ) ]] && ! _owl_owns_name "$p" && ! _owl_owns "$d" && { why="$p belongs to someone else"; return; }
   done
 }
+
+_owl_owns_name() { if [[ -L $1 ]]; then [[ $(stat -c %u -- "$1") == "$me" ]]; else _owl_owns "$1"; fi; }    # for a link, the link itself
 
 # A disk, folder or file can be attached at a name from somewhere else, as /etc/hosts is in a container. Such a name can't be deleted, renamed
 # or replaced, not even by root. Writing into the file works. rm, rmdir, find, sed and shred look at this themselves.
@@ -390,7 +431,7 @@ _owl_reads() {
 # What a command of kind 5 would run. Nobody can know in advance what that does, unless the code is written out, and looking into that is
 # still to come.
 _owl_runs() {
-  local i w c= takes= skip=0 shell= code= file= inner=
+  local i w c= takes= skip=0 shell= code= file= inner= odd=
   case $cmd in
     sh | bash | dash | rbash | python | python3* | perl)
       case $cmd in python*) takes=WX c=c ;; perl) takes=I c=eE ;; *) takes=oO c=c shell=1 ;; esac
@@ -398,14 +439,17 @@ _owl_runs() {
         w=${plain[i]}
         if [[ $w == -- ]]; then file=${plain[i+1]}; break
         elif [[ $w == --@(rcfile|init-file) ]]; then (( ++i ))
-        elif [[ $w == --* ]]; then continue
+        elif [[ $w == --* ]]; then odd=1; continue
         elif [[ $shell && $w == -*c* || $w == -*[$c] ]]; then
-          code=${plain[i+1]}; while [[ $shell && $code == -* ]]; do (( ++i )); code=${plain[i+1]}; done; break
+          [[ $w == -*([cx]) ]] || odd=1
+          code=${plain[i+1]}; while [[ $shell && $code == -* ]]; do (( ++i )); odd=1; code=${plain[i+1]}; done; break
         elif [[ $w == -*[$c]?* ]]; then code=${w#*[$c]}; break
         elif [[ $cmd == python* && $w == -m* ]]; then file=${w#-m}; file="the module ${file:-${plain[i+1]}}"; break
-        elif [[ $w == [-+]*[$takes] ]]; then (( ++i ))
-        elif [[ $w != -?* && ! ( $shell && $w == +?* ) ]]; then file=$w; break; fi
+        elif [[ $w == [-+]*[$takes] ]]; then odd=1; (( ++i ))
+        elif [[ $w != -?* && ! ( $shell && $w == +?* ) ]]; then file=$w; break
+        elif [[ $w != -x ]]; then odd=1; fi
       done
+      [[ $shell && $code && ! $odd$unsure && $cmd != rbash ]] && { _owl_code "$cmd" "$code"; return; }
       [[ $file == - ]] && file=
       if [[ ! $code$file ]]; then
         if [[ $prev == @('|'|'|&') ]]; then _owl_blind "runs whatever ${source:-comes in} ${source:+prints}"
@@ -415,11 +459,6 @@ _owl_runs() {
       fi ;;
     eval) code="${plain[*]}" ;;
     . | source) file=${plain[0]} ;;
-    su | runuser)
-      for (( i = 0; i < ${#plain[@]}; i++ )); do
-        if [[ ${plain[i]} == @(-*([lmp])c|--command) ]]; then code=${plain[i+1]}; elif [[ ${plain[i]} == --command=* ]]; then code=${plain[i]#*=}; fi
-      done
-      [[ $code ]] || _owl_blind "opens a shell, and what you type in there decides what changes" ;;
     editor | ex | nano | pico | rnano | rview | vi | view | vim | vim.tiny | sudoedit | visudo) _owl_blind "opens an editor, and what you do in there decides what changes" ;;
     make) _owl_blind "runs what the Makefile says, and bashowl can't look inside" ;;
     awk | mawk | nawk) _owl_blind "this awk program may write files or run commands, and there is no preview for it yet" ;;
@@ -473,7 +512,8 @@ _owl_mark() { local i; for (( i = ${#ways[@]}; i < ${#chg[@]}; i++ )); do ways[i
 _owl_count() { count=$(( ${#del[@]} + ${#over[@]} + ${#make[@]} + ${#chg[@]} + ${#moved[@]} + ${#back[@]} + ${#warn[@]} + ${#blind[@]} )); }
 
 _owl_command() { # separator words... : one command from the line
-  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= looks= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
+  local lost=$base_lost me=$base_me as=$base_as root=$base_root scrub=$base_scrub masked=$base_masked login=$base_login home= goes= code= shell= rest=() ended= wrapped= theirs_not= from= lean= dashed= plainly=
+  local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= looks= ran= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
   (( $# )) || return
   _owl_count; before=$count; n=(${#del[@]} ${#over[@]} ${#make[@]} ${#chg[@]} ${#moved[@]} ${#warn[@]} ${#note[@]} ${#back[@]} ${#blind[@]})
   [[ $prev == @('|'|'|&') ]] && stdin=/dev/null                           # where its input comes from, if not from the terminal
@@ -493,17 +533,29 @@ _owl_command() { # separator words... : one command from the line
   done
   set -- "${words[@]}"
   while (( $# )); do
-    if [[ $1 == @(sudo|doas|env) ]]; then
+    w=${1#\\}; w=${w#/usr}; w=${w#/bin/}
+    if [[ $w == @(sudo|doas|su|runuser|pkexec|run0) ]] && { [[ $outside || $w != "$1" ]] || ! { [[ $mine == *" $w "* ]] || declare -F -- "$w" >/dev/null; }; }; then
+      outside=$w dashed= plainly=; _owl_load sudo && _owl_wrapper "$@" || return
+      [[ $goes ]] && { _owl_go || return; }
+      set -- "${rest[@]}"; [[ $ended ]] && break
+    elif [[ $1 == env ]]; then
       [[ $2 == -* ]] && { why="$1 $2 is not covered yet"; return; }
-      [[ $1 != env ]] && root=1 sudo=1; outside=$1; shift
+      outside=$1 plainly=; shift
+    elif [[ $outside && $1 == @(builtin|command|time|!) ]]; then
+      type -P "$1" >/dev/null && { why="$outside $1 is not covered yet"; return; }
+      ended=unknown; _owl_fails "$1 is built into bash, so $outside cannot run it"; ended=$last; set --; break
     elif [[ $1 == builtin ]]; then
       shift; [[ $1 == -- ]] && shift; (( $# )) || break
       _owl_expand "$1" || return; [[ $'\n'$(compgen -b)$'\n' == *$'\n'"${reply[0]}"$'\n'* ]] || { alien=${reply[0]}; set --; break; }
     elif [[ $1 == command && $2 == -[vV] ]]; then set -- type "${@:3}"; break                 # it only looks the name up
     elif [[ $1 == @(command|nohup|time) && $2 == -* ]]; then
       if [[ $1 == @(command|time) && $2 == @(-p|--) ]]; then set -- "$1" "${@:3}"; else why="$1 $2 is not covered yet"; return; fi
-    elif [[ $1 == @(command|nohup|time|!) ]]; then [[ $1 == '!' ]] && neg=1; [[ $1 == nohup ]] && stdin=/dev/null outside=$1 hup=1; shift
+    elif [[ $1 == @(command|nohup|time|!) ]]; then [[ $1 == '!' ]] && neg=1; [[ $1 == nohup ]] && stdin=/dev/null outside=$1 hup=1; [[ $1 == command ]] && plainly=1; shift
     elif [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]]; then
+      if [[ $plainly || $outside == @(doas|pkexec|run0|nohup) ]]; then     # only the shell, env and sudo read this as a variable
+        ended=fail; _owl_fails "there is no command ${1:0:30}"; set --; break
+      fi
+      [[ $dashed && $outside == sudo ]] && { why="some versions of sudo look for a command named ${1:0:30} here"; return; }
       (( $# == 1 )) && [[ $sep != '|' ]] && frozen="an earlier part of this line sets a variable first"; given+=" ${1%%[+=]*} "; shift
     else break; fi
   done
@@ -514,10 +566,11 @@ _owl_command() { # separator words... : one command from the line
   done
   [[ $path == */* && ${path%/*} != ?(/usr|/usr/local)/?(s)bin ]] && cmd=$path                       # ./mv can be any program
   who=$cmd
-  if [[ $frozen ]] && { _owl_knows "$cmd" || (( ${#redir[@]} )); }; then why=$frozen; return; fi
+  if [[ $frozen ]] && { [[ $code ]] || _owl_knows "$cmd" || (( ${#redir[@]} )); }; then why=$frozen; return; fi
   [[ "${words[*]}" =~ \$\{[^}]*=|\$(\(\(|\[).*(=|\+\+|--) || $cmd == printf && "$*" == *-v* ]] && frozen="an earlier part of this line sets a variable first"
-  last=unknown args=(); [[ $alien ]] && _owl_fails "$alien is not built into bash, so builtin will refuse"
-  if [[ $cmd ]] && { [[ $mine == *" $cmd "* ]] || declare -F -- "$cmd" >/dev/null; }; then
+  last=${ended:-unknown} args=(); [[ $alien ]] && _owl_fails "$alien is not built into bash, so builtin will refuse"
+  if [[ $code ]]; then cmd=$outside; _owl_load bash && _owl_code "$shell" "$code"
+  elif [[ $cmd && ! $outside ]] && { [[ $mine == *" $cmd "* ]] || declare -F -- "$cmd" >/dev/null; }; then
     _owl_knows "$cmd" && { why="$cmd is a function of your own here"; return; }
     frozen="an earlier part of this line runs a function first"
     _owl_blind "runs your own function $cmd, and bashowl can't look inside"
@@ -526,22 +579,47 @@ _owl_command() { # separator words... : one command from the line
       cd)
         _owl_words "$@" || return; reply=("${flags[@]}" "${args[@]}")
         (( ${#reply[@]} )) || reply=("$HOME")                              # also for cd $x, when x is empty
+        if [[ ! $outside && $lost ]]; then
+          _owl_lost "${reply[@]}" && return; base_lost=
+        fi
         if [[ $outside ]]; then
-          if type -P cd >/dev/null; then last=ok; else _owl_fails "cd is built into bash, so $outside cannot run it"; fi
+          if type -P cd >/dev/null; then last=maybe; [[ ! $goes$as && -d ${reply[0]} ]] && last=ok; else _owl_fails "cd is built into bash, so $outside cannot run it"; fi
         elif [[ $sep == @('|'|'&'|'|&') ]]; then :
+        elif [[ $as ]] && ! _owl_may x "${reply[0]}"; then _owl_fails "you may not open ${reply[0]}"
+        elif [[ $inner ]] && { _owl_hidden "${reply[0]}/x" || [[ -d ${reply[0]} && ! -x ${reply[0]} ]] && (( base_me != EUID )); }; then why="you may not look inside ${reply[0]}"; return
+        elif [[ $inner ]] && { local whole=1; _owl_anchor 0 0 0 0 0 0 0 0; whole= strayed=1; false; }; then :
         elif builtin cd -- "${reply[0]}" &>/dev/null; then last=ok went=1
         elif [[ -d ${reply[0]} ]]; then _owl_fails "you may not open ${reply[0]}"
         else _owl_fails "there is no folder ${reply[0]}"; fi ;;
       true | : | echo | printf) last=ok ;;
       false) last=fail ;;
       export | declare | typeset | local | readonly | read | mapfile | readarray | unset | eval | source | . | set | shopt | pushd | popd | let | trap | exec | alias | unalias | getopts | umask)
+        if [[ $outside ]]; then
+          if type -P "$cmd" >/dev/null; then _owl_unruled "$@"; else _owl_fails "$cmd is built into bash, so $outside cannot run it"; fi
+        else
         frozen="an earlier part of this line changes the shell first"
-        [[ $cmd == @(eval|source|.|exec) ]] && _owl_unruled "$@" ;;
-      *) if _owl_knows "$cmd"; then _owl_load "$cmd" || return; rule=_owl_${cmd//[!a-zA-Z0-9_]/_} last=ok; $rule "$@"; elif [[ $cmd ]]; then _owl_unruled "$@"; fi ;;
+        [[ $cmd == @(eval|source|.|exec) ]] && _owl_unruled "$@"; fi ;;
+      *) if _owl_knows "$cmd"; then
+           if [[ $lost && $cmd != @(bash|sh|dash) ]]; then _owl_all "$@" || return; set -- "${reply[@]@Q}"; _owl_lost "${reply[@]}" && return; fi
+           _owl_load "$cmd" || return; rule=_owl_${cmd//[!a-zA-Z0-9_]/_} last=ok
+           case $cmd in                                                    # may it change something, if not now, then with one file more?
+             find) [[ "$*" =~ -(delete|exec|ok|fprint|fls) ]] && acts=1 ;;
+             git) [[ "$*" =~ (^| )(status|log|diff|show|blame|grep|branch)( |$) ]] || acts=1 ;;
+             *) acts=1 ;;
+           esac
+           $rule "$@"; elif [[ $cmd ]]; then _owl_unruled "$@"; fi ;;
     esac
   fi
   [[ $why || ! $rule ]] || _owl_attached
-  [[ ! $why && ! $root ]] && (( EUID )) && { _owl_allowed; [[ ! $why && $rule ]] && declare -F "${rule}_allowed" >/dev/null && "${rule}_allowed"; }
+  [[ ! $why ]] && (( me )) && { _owl_allowed; [[ ! $why && $rule ]] && declare -F "${rule}_allowed" >/dev/null && "${rule}_allowed"; }
+  [[ ! $why ]] && (( me != EUID )) && _owl_unsure_names
+  [[ $lost && ! $why ]] && for w in "${del[@]:n[0]}" "${over[@]:n[1]}" "${make[@]:n[2]}" "${chg[@]:n[3]}" "${moved[@]:n[4]}" "${back[@]:n[7]}"; do
+    [[ $w == /* ]] || { why="$lost, and you may not look in there"; return; }
+  done
+  [[ $from ]] && { _owl_load bash && _owl_anchor "${n[@]}"; builtin cd -- "$from" || why="this folder cannot be opened again"; }
+  if [[ $theirs_not ]]; then                                               # what the rules call "you" is whoever runs the command
+    [[ $why == "you may not"* ]] && why="$login${why#you}"; for (( i = n[6]; i < ${#note[@]}; i++ )); do [[ ${note[i]} == "you may not"* ]] && note[i]="$login${note[i]#you}"; done
+  fi
   [[ $why ]] && return
   _owl_inside
   if [[ $hup && $cmd && $sep != @('|'|'|&') ]]; then                       # on a terminal, nohup writes to a file
@@ -560,14 +638,14 @@ _owl_inside() { # is there a command inside a word, as in $(...)?
 # looks=. from a rule says that the command reads what is in its files, so a > that empties one of them under another name changes what it does.
 # In place of the dot can be one more file that it reads.
 _owl_redirect() { # operator word
-  local op=$1 w=$2 d p k keys=()
+  local op=$1 w=$2 d p k lost keys=() me=$base_me as=$base_as                   # the shell opens it, before sudo even starts
   [[ $w ]] || return; _owl_expand "$w" || return
   (( ${#reply[@]} == 1 )) || { why="$w is not a single file name"; return; }
-  w=${reply[0]}
+  w=${reply[0]}; lost=$base_lost; [[ $lost ]] && _owl_lost "$w" && return
   if [[ $op == '<' ]]; then
     if [[ ! -e $w ]]; then                                                 # unless an earlier > has just made it
       _owl_once "$w" "${opened[@]}" || return; for p in "${keys[@]:1}"; do [[ $p == "${keys[0]}" ]] && return; done; _owl_dead "$w does not exist"
-    elif [[ ! -r $w ]]; then _owl_dead "you may not read $w${root:+, and sudo does not cover the < part}"; fi
+    elif ! _owl_may r "$w"; then _owl_dead "${base_login:-you} may not read $w${wrapped:+, and $wrapped does not cover the < part}"; fi
     return
   fi
   if [[ -d $w ]]; then _owl_dead "$w is a folder"; return; fi
@@ -575,10 +653,12 @@ _owl_redirect() { # operator word
   if [[ $w == */* && ! -d ${w%/*}/ ]]; then _owl_dead "there is no folder ${w%/*}"; return; fi
   if [[ -L $w ]]; then [[ -e $w ]] || { why="$w is a broken link"; return; }; w=$(realpath -- "$w"); w=${w#"$PWD"/}; fi
   d=.; [[ $w == */* ]] && d=${w%/*} && d=${d:-/}
-  if [[ -e $w && ! -w $w || ! -e $w && ! ( -w $d && -x $d ) ]]; then     # bash opens the file, before sudo even starts
-    _owl_dead "you may not write to $w${root:+, and sudo does not cover the $op part}"; return
+  [[ -e $w ]] || (( base_me == EUID )) || { _owl_hidden "$w" && return; }
+  if ! if [[ -e $w ]]; then _owl_may w "$w"; else _owl_may wx "$d"; fi; then
+    [[ $why ]] || _owl_dead "${base_login:-you} may not write to $w${wrapped:+, and $wrapped does not cover the $op part}"; return
   fi
   _owl_knows "$cmd" || args=()
+  [[ $ran ]] && { _owl_meets "$w" && return; args=(); }
   [[ $looks && -e $w ]] && for p in "$looks" "${args[@]}"; do              # a link, or a second name of the same file
     [[ $p -ef $w ]] && { why="$w is also among the files $cmd works on"; return; }
   done
@@ -615,17 +695,10 @@ _owl_merge() { # a file that several parts of the line write is still one file, 
   done
   over=("${x[@]}") make=("${y[@]}") chg=("${z[@]}") ways=("${s[@]}")
 }
-_owl_main() {
-  local seg=() args=() flags=() reply=() found=() del=() over=() make=() chg=() ways=() moved=() back=() warn=() note=() blind=() empty=() grave=() top=() old=() new=()
-  local -A kind=() size=() swap=()
-  shopt -u nocasematch                                               # -a and -A are not the same option
-  local w IFS=$' \t\n' mine=                                         # words are still split with your own IFS
-  for w in find stat diff sed tar git lsblk realpath ps pgrep command_not_found_handle; do
-    declare -F "$w" >/dev/null && { mine+=" $w "; unset -f "$w"; }    # look things up with the real tools
-  done
-  local why= what= sudo= flat= walk= stay_on= more=0 lines=0 sample= i n=${#OWL_TOK[@]} steps=0 frozen= root= human= last=ok last_before=ok prev= count i0 who= at_end= went=
+_owl_walk_line() { # words... : every command of a line
+  local tok=("$@") n=$# i w seg=() prev= i0
   for (( i = 0; i <= n; i++ )); do
-    w=${OWL_TOK[i]-;}; [[ $w == '#'* ]] && { i=$n; w=';'; }            # a comment ends the line
+    w=${tok[i]-;}; [[ $w == '#'* ]] && { i=$n; w=';'; }            # a comment ends the line
     case $w in
       ';' | '&&' | '||' | '|' | '|&' | '&' | ';;' | $'\n')
         if [[ $prev == '&&' && $last == fail ]]; then (( ${#seg[@]} )) && note+=("so the part after && will not run")
@@ -637,14 +710,27 @@ _owl_main() {
           [[ $prev == '||' && $last_before == unknown && $count -gt $i0 ]] && note+=("only if the part before || fails")
         fi
         [[ $prev$w == '|&' ]] && (( ! ${#seg[@]} )) && w='|'                 # |& arrives in two pieces
-        last_before=$last prev=$w seg=() root=; [[ $why ]] && break ;;
+        last_before=$last prev=$w seg=(); [[ $why ]] && break ;;
       *) seg+=("$w") ;;
     esac
   done
+}
+
+_owl_main() {
+  local seg=() args=() flags=() reply=() found=() del=() over=() make=() chg=() ways=() moved=() back=() warn=() note=() blind=() empty=() grave=() top=() old=() new=()
+  local -A kind=() size=() swap=()
+  shopt -u nocasematch                                               # -a and -A are not the same option
+  local w IFS=$' \t\n' mine=                                         # words are still split with your own IFS
+  for w in find stat diff sed tar git lsblk realpath ps pgrep command_not_found_handle; do
+    declare -F "$w" >/dev/null && { mine+=" $w "; unset -f "$w"; }    # look things up with the real tools
+  done
+  local why= what= flat= walk= stay_on= more=0 lines=0 sample= steps=0 frozen= human= last=ok last_before=ok count who= at_end= went= acts=
+  local base_me=$EUID base_as= base_root= base_scrub= base_masked= base_login= base_lost= inner= began=$PWD strayed= depth=0 behind=
+  _owl_walk_line "${OWL_TOK[@]}"
   (( steps > 1 )) && [[ ! $why && ! $went ]] && _owl_merge                # after a cd, the same name can be another file
   _owl_count; (( more && count + ${#note[@]} == 0 )) && [[ ! $why ]] && why="some of these files could not be read"
   (( steps > 1 && count > ${#blind[@]} )) && note+=("each part is judged on your files as they are now")
-  (( more )) && [[ $sudo ]] && note+=("this runs with sudo, so there may be more than I can see")
+  (( more )) && [[ $behind ]] && note+=("this runs with $behind, so there may be more than I can see")
   if (( ${#empty[@]} )) && (( ${#del[@]} + ${#over[@]} + ${#chg[@]} + ${#moved[@]} + ${#warn[@]} )); then warn=("${empty[0]} is empty here" "${warn[@]}"); fi
   _owl_print
   [[ $OWL_PLAIN ]] || printf '=\n'                                     # tells the plugin that nothing broke on the way
