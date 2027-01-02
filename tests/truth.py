@@ -1042,6 +1042,8 @@ KNOWN = {
         'sed -i 2q3 a.log b.log || cp a.log new.txt',
         "sed -i -e 1d -e '/x/Iq' a.log b.log",
         "sed -n 'w b.log' b.log",
+        "sed 'w new.txt' a.log new.txt && cp a.log after",  # sed makes new.txt before it looks for it
+        "sed -n 'w new.txt' ./new.txt nofile || cp a.log after",
         "sed 's/a/b/w new.txt' a.log",
         "sed -u 'w new.txt' a.log",
         'sed -u 5p a.log >> b.log',
@@ -1360,6 +1362,13 @@ KNOWN = {
         'git restore src docs/notes.txt docs',
     ],
     'redir': [
+        "sed 'w a.log' b.log | cat > a.log",  # two parts write the same file, which is one file all the same
+        "sed -E 'w a.log' b.log | cat >> a.log",
+        'cp b.log a.log | cat >> ./a.log',
+        'tee a.log < b.log | cat > a.log',
+        'tee new.txt < b.log | cat >> new.txt',
+        'cat b.log >> a.log | cat >> a.log',
+        'echo hi > new.txt; echo ho >> ./new.txt',
         'cp a.log new < nofile',
         'cat a.log > new < nofile',
         'cat < new > a.log > new',

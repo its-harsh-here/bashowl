@@ -161,3 +161,4 @@ One line for each choice, newest last.
 - `find` is asked about mistakes with a starting point that can't exist, `/dev/null/x`: it reads all its words first, and then finds nothing to look at.
 - `find -fprint x -delete` gets no preview when x lies in a folder that find looks through, because find may delete x again.
 - `find -exec` stays "no preview" until 0.5, where the command behind it is looked into.
+- A file that several parts of a line write is one file in the preview. After a `cd` in the line both names stay, because they can be different files.

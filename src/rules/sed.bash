@@ -117,7 +117,7 @@ _owl_sed() {
   fi
   if [[ ! $in_place ]]; then
     _owl_sed_reads; args=("${wrote[@]}"); _owl_real "${files[@]:0:60}" || return
-    for i in "${!real[@]}"; do [[ ${is[${real[i]}]} ]] && warn+=("${files[i]} is emptied before sed reads it"); done
+    for i in "${!real[@]}"; do [[ ${is[${real[i]}]} && -e ${files[i]} ]] && warn+=("${files[i]} is emptied before sed reads it"); done
     return
   fi
 
@@ -193,7 +193,10 @@ _owl_sed() {
 _owl_sed_reads() { # without -i: does it end with an error? An exit code of its own after q is only known once it runs
   local f w; for f in "${text[@]}"; do [[ $f == \<* || $f =~ [qQ][[:blank:]]*0*[1-9] ]] && last=maybe; done; [[ $folder ]] && last=maybe
   w=; for f in "${text[@]}"; do [[ $f == \<* || $f == *[qQ]* ]] && w=1; done   # q may end sed before it gets to a missing file
-  for f in "${files[@]}"; do [[ $f == - || -f $f && -r $f || -p $f || -c $f || $root && -f $f ]] || { last=fail; [[ $w || -d $f && $f != "${files[0]}" ]] && last=maybe; [[ $last == maybe ]] && break; }; done   # and with $, a folder can pass for an empty file
+  for f in "${files[@]}"; do
+    [[ -e $f || -L $f || $f == */ ]] || (( ! ${#wrote[@]} )) || { _owl_real "$f" || return; [[ ${is[$real]} ]] && continue; }   # w has made it by then
+    [[ $f == - || -f $f && -r $f || -p $f || -c $f || $root && -f $f ]] || { last=fail; [[ $w || -d $f && $f != "${files[0]}" ]] && last=maybe; [[ $last == maybe ]] && break; }
+  done                                                                   # and with $, a folder can pass for an empty file
 }
 # Reads a script the way sed does. out gets the same script without the commands that touch files: w and W are left out, and r FILE
 # becomes the text of that file. q gets an exit code of its own, so that we see when it ends sed. Fails when it is not sure.
