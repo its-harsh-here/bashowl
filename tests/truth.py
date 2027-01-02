@@ -15,7 +15,7 @@ rows that stand under it, and do what they say. The container has no network, an
 computer except one new folder under /tmp and the plugin, which it cannot change.
 """
 
-import argparse, atexit, collections, concurrent.futures, hashlib, inspect, json, os, random, re, shlex, shutil, stat, subprocess, sys, tempfile
+import argparse, atexit, collections, concurrent.futures, functools, hashlib, inspect, json, os, random, re, shlex, shutil, stat, subprocess, sys, tempfile
 import images, rules
 
 ap = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__)
@@ -1071,6 +1071,7 @@ KNOWN = {
         'sed 1d nofile || cp a.log new.txt',
     ],
     'chmod': [
+        'chmod 644 other/src/inc other',  # afterwards, nobody gets through other to see where its link src leads
         'chmod 600 src src/main.c',
         'chmod 600 src/main.c src',
         'chmod 600 src/ ./src/inc/a.h a.log',
@@ -1964,6 +1965,7 @@ def one(job):
 
     swapped = [os.path.normpath(f'{D}/' + l[5:]) for l in out.splitlines() if l.startswith('over\t')]
 
+    @functools.cache  # so that it is looked up before the command runs, which may lock a folder on the way
     def norm(x):  # one name for each file, also when the path goes through a link to a folder
         if x.endswith('/.') or k in EXACT and x.endswith('/'):  # link/. is the folder itself
             return os.path.relpath(os.path.realpath(os.path.join(D, base, x)), os.path.realpath(D))
