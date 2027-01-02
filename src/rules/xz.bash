@@ -80,7 +80,7 @@ _owl_xz() {
   [[ $w == --@(long-help|filters-help|info-memory|help|version) ]] && { args=(); return; }
   if [[ ! $only && $single == *c* ]]; then only=c; elif [[ ! $only && $single == *s* ]]; then why="not every xz does the same with --single-stream here"; return; fi
   (( ${#args[@]} )) || args=(-)
-  if [[ $only ]]; then _owl_pack_reads "$cmd" "${pass[@]}"; return; fi
+  if [[ $only ]]; then _owl_pack_reads "$cmd" "${pass[@]}"; [[ $quiet && $last == fail ]] && last=maybe; return; fi      # with -Q, a warning is no error
   _owl_pack_start || return
   [[ $form == auto && ! $un ]] && form=xz
   case $form in xz) ends='.xz .txz' ;; lzma) ends='.lzma .tlz' ;; esac; [[ $un ]] && ends='.xz .txz .lzma .tlz .lz'
