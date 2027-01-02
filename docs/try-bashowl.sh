@@ -3879,7 +3879,7 @@ _owl_pack_end() { # tool options... : what has changed in the end? The tool itse
     if [[ ${now[$q]} ]]; then if [[ ${had[$q]} ]]; then over+=("${path[$q]}"); swap[${path[$q]}]=1; else make+=("${path[$q]}"); fi
     elif [[ ${had[$q]} ]]; then del+=("${path[$q]}"); fi
   done
-  (( more && ${#order[@]} + ${#note[@]} == 0 )) && { why="there are more than 500 files, and $cmd has nothing to do with the first ones"; return; }
+  (( more && ${#order[@]} + ${#note[@]} == 0 )) && { why="bashowl can't look at all of these files, and $cmd has nothing to do with the ones it sees"; return; }
   needs=folder args+=("${path[@]}")
   if (( ${#del[@]} - n > 1 )); then note+=("each new file holds what was in the old one"); elif (( ${#del[@]} > n )); then note+=("the new file holds what was in the old one"); fi
 }
@@ -7475,7 +7475,7 @@ _owl_unzip_in() { # folder in the archive : P becomes its place, with a / at the
   elif [[ -d $b ]]; then
     if [[ -L $b ]]; then K=$(realpath -- "$b"); for up in "${real_[@]}"; do [[ $up == "$K" ]] && { why="$f puts files into $b and also where that link leads"; return 1; }; done; else K+=/${1##*/}; fi
   elif [[ -e $b || -L $b ]]; then at[/$1]='!'; return 1
-  elif [[ $fresh ]]; then at[/$1]='!'; return 2
+  elif [[ $fresh ]]; then (( me == EUID )) || _owl_hidden "$b"; at[/$1]='!'; return 2
   else new[$b]=d; order+=("$b"); K+=/${1##*/}; fi
   P=$b/ at[/$1]=$P real_[/$1]=$K
 }
@@ -7494,7 +7494,7 @@ _owl_unzip_put() { # name type : one name from the list. j is its number
     [[ ${new[$q]} == "$t" ]] || new[$q]=$t; return
   fi
   if [[ -d $q && ! -L $q ]]; then why="$q is a folder, and $f has a file with that name"; return; fi
-  if [[ ! -e $q && ! -L $q ]]; then [[ $fresh ]] && return; new[$q]=$t; order+=("$q"); return; fi
+  if [[ ! -e $q && ! -L $q ]]; then [[ $fresh ]] && { (( me == EUID )) || _owl_hidden "$q"; return; }; new[$q]=$t; order+=("$q"); return; fi
   if [[ $newer$fresh && ! -L $q ]]; then
     s=$(stat -c %Y -- "$q")
     (( dt[j] - s == 1 && s % 2 )) && { why="$q and the one in $f are almost equally old"; return; }
@@ -7799,11 +7799,14 @@ _owl_zip() {
   [[ $f ]] || { why="an empty name for the archive is not covered yet"; return; }
   [[ ${f##*/} == *.* ]] || f+=.zip
   to=${out:-$f}; [[ ${to##*/} == *.* ]] || to+=.zip
+  (( me == EUID )) || [[ ! -e $f ]] || _owl_read "$f" || { why="you may not read $f, so I cannot look inside"; return; }
+  _owl_zip_seen "$f" "$to" || return; [[ $del_ ]] || _owl_zip_seen "${names[@]}" || return
   if [[ ( $action == -f || $action == -u ) && ${#names[@]} -eq 0 && -e $f ]]; then
     [[ $flat_ || $short ]] && { why="$action with ${flat_:-$short} and no names is not covered yet"; return; }
     # then it looks for all the files it has already
     local kept=("${pass[@]}"); pass=(); _owl_zip_list || return; pass=("${kept[@]}")
     (( ${#nm[@]} == total && total <= 1500 )) || { why="there are too many files in $f"; return; }
+    _owl_zip_seen "${nm[@]}" || return
     for w in "${nm[@]}"; do [[ $w == *[][*?\\]* ]] && { why="$f has unusual names in it"; return; }; [[ -e $w && ! -d $w ]] && names+=("$w"); done; nm=() total=0
     (( ${#names[@]} )) || { _owl_fails "zip has nothing to do here"; return; }
   fi
@@ -7833,6 +7836,7 @@ _owl_zip() {
   if (( ! total )); then
     [[ " ${pass[*]}" == *" --include="* && ! -e $f ]] && { why="no file fits -i, and zip may then make an empty archive"; return; }
     [[ $test_ && -e $f ]] && { last=maybe note+=("zip only tests $f here"); return; }
+    [[ $deep ]] && (( me != EUID )) && { w=$(find -L "${names[@]/#-/./-}" -type d \( ! -readable -o ! -executable \) -print -quit 2>/dev/null); [[ $w ]] && { why="you may not look inside $w"; return; }; }
     [[ $ask ]] && { why="zip has nothing to do here, but it may ask for a password first"; return; }
     _owl_fails "zip has nothing to do here"; return
   fi
@@ -7886,6 +7890,10 @@ _owl_zip_takes() { # long-name kind : notes what an option means, and adds it to
   esac
   if (( ${#vals[@]} )); then for k in "${vals[@]}"; do pass+=("--$1=$k"); done; else pass+=("--$1$N"); fi
 }
+_owl_zip_seen() { # names... : with sudo, zip may find a file that you cannot see
+  local p; (( me != EUID )) || return 0
+  for p in "$@"; do [[ -e $p || -L $p ]] || ! _owl_hidden "$p" || return 1; done; return 0
+}
 _owl_zip_list() { # which files it would take, or take out, into nm. The real zip says so with -sf, and then stops
   local l code= head= e x=("$f"); [[ $f == -?* ]] && x=("./$f")
   (( ${#names[@]} )) && x+=(-- "${names[@]}")
@@ -7893,6 +7901,7 @@ _owl_zip_list() { # which files it would take, or take out, into nm. The real zi
     case $l in
       '='*) code=${l#=} ;;
       *"zip warning: name not matched: "*) l=${l##*not matched: }
+        [[ $del_ ]] || _owl_zip_seen "$l" || return
         if [[ $del_ ]]; then says+=("$l is not in $f"); elif [[ $l == *[*?[]* ]]; then says+=("nothing matches $l"); else says+=("$l does not exist"); fi ;;
       *"zip error: "*) err=${l##*zip error: } ;;
       "Would "*: | "Archive contains:") head=1 ;;

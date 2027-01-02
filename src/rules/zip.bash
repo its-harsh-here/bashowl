@@ -112,11 +112,14 @@ _owl_zip() {
   [[ $f ]] || { why="an empty name for the archive is not covered yet"; return; }
   [[ ${f##*/} == *.* ]] || f+=.zip
   to=${out:-$f}; [[ ${to##*/} == *.* ]] || to+=.zip
+  (( me == EUID )) || [[ ! -e $f ]] || _owl_read "$f" || { why="you may not read $f, so I cannot look inside"; return; }
+  _owl_zip_seen "$f" "$to" || return; [[ $del_ ]] || _owl_zip_seen "${names[@]}" || return
   if [[ ( $action == -f || $action == -u ) && ${#names[@]} -eq 0 && -e $f ]]; then
     [[ $flat_ || $short ]] && { why="$action with ${flat_:-$short} and no names is not covered yet"; return; }
     # then it looks for all the files it has already
     local kept=("${pass[@]}"); pass=(); _owl_zip_list || return; pass=("${kept[@]}")
     (( ${#nm[@]} == total && total <= 1500 )) || { why="there are too many files in $f"; return; }
+    _owl_zip_seen "${nm[@]}" || return
     for w in "${nm[@]}"; do [[ $w == *[][*?\\]* ]] && { why="$f has unusual names in it"; return; }; [[ -e $w && ! -d $w ]] && names+=("$w"); done; nm=() total=0
     (( ${#names[@]} )) || { _owl_fails "zip has nothing to do here"; return; }
   fi
@@ -146,6 +149,7 @@ _owl_zip() {
   if (( ! total )); then
     [[ " ${pass[*]}" == *" --include="* && ! -e $f ]] && { why="no file fits -i, and zip may then make an empty archive"; return; }
     [[ $test_ && -e $f ]] && { last=maybe note+=("zip only tests $f here"); return; }
+    [[ $deep ]] && (( me != EUID )) && { w=$(find -L "${names[@]/#-/./-}" -type d \( ! -readable -o ! -executable \) -print -quit 2>/dev/null); [[ $w ]] && { why="you may not look inside $w"; return; }; }
     [[ $ask ]] && { why="zip has nothing to do here, but it may ask for a password first"; return; }
     _owl_fails "zip has nothing to do here"; return
   fi
@@ -199,6 +203,10 @@ _owl_zip_takes() { # long-name kind : notes what an option means, and adds it to
   esac
   if (( ${#vals[@]} )); then for k in "${vals[@]}"; do pass+=("--$1=$k"); done; else pass+=("--$1$N"); fi
 }
+_owl_zip_seen() { # names... : with sudo, zip may find a file that you cannot see
+  local p; (( me != EUID )) || return 0
+  for p in "$@"; do [[ -e $p || -L $p ]] || ! _owl_hidden "$p" || return 1; done; return 0
+}
 _owl_zip_list() { # which files it would take, or take out, into nm. The real zip says so with -sf, and then stops
   local l code= head= e x=("$f"); [[ $f == -?* ]] && x=("./$f")
   (( ${#names[@]} )) && x+=(-- "${names[@]}")
@@ -206,6 +214,7 @@ _owl_zip_list() { # which files it would take, or take out, into nm. The real zi
     case $l in
       '='*) code=${l#=} ;;
       *"zip warning: name not matched: "*) l=${l##*not matched: }
+        [[ $del_ ]] || _owl_zip_seen "$l" || return
         if [[ $del_ ]]; then says+=("$l is not in $f"); elif [[ $l == *[*?[]* ]]; then says+=("nothing matches $l"); else says+=("$l does not exist"); fi ;;
       *"zip error: "*) err=${l##*zip error: } ;;
       "Would "*: | "Archive contains:") head=1 ;;

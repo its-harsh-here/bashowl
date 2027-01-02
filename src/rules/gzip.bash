@@ -234,7 +234,7 @@ _owl_pack_end() { # tool options... : what has changed in the end? The tool itse
     if [[ ${now[$q]} ]]; then if [[ ${had[$q]} ]]; then over+=("${path[$q]}"); swap[${path[$q]}]=1; else make+=("${path[$q]}"); fi
     elif [[ ${had[$q]} ]]; then del+=("${path[$q]}"); fi
   done
-  (( more && ${#order[@]} + ${#note[@]} == 0 )) && { why="there are more than 500 files, and $cmd has nothing to do with the first ones"; return; }
+  (( more && ${#order[@]} + ${#note[@]} == 0 )) && { why="bashowl can't look at all of these files, and $cmd has nothing to do with the ones it sees"; return; }
   needs=folder args+=("${path[@]}")
   if (( ${#del[@]} - n > 1 )); then note+=("each new file holds what was in the old one"); elif (( ${#del[@]} > n )); then note+=("the new file holds what was in the old one"); fi
 }

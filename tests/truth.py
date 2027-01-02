@@ -2185,10 +2185,12 @@ KNOWN_OTHERS_DECLINED = {
 KNOWN_SHARED = {'cp': ['sudo -u other cp --preserve=mode a.log b.log || cp a.log new.txt', 'sudo -u other cp a.log b.log && cp a.log new.txt']}  # everybody may write into b.log, but its permissions are its owner's
 KNOWN_SHARED_FOLDER = {'cp': ['sudo -u other cp -rp docs/. src || cp a.log new.txt', 'sudo -u other cp -r docs/. src && cp a.log new.txt']}  # the same with src
 KNOWN_UNSEEN = {  # src can't be opened, but root can: what we don't see is missing from the preview, and it says so
+    'gzip': ['sudo gzip -r a.log src'],
     'find': ['sudo find . -name "*.log" -delete'],
     'rm': ['sudo rm -r src', "su -c 'rm -r src a.log'"],
 }
-KNOWN_UNSEEN_DECLINED = {'cp': ['sudo cp -r docs b.log src/inc', 'sudo cp a.log src/inc/new.txt'], 'ln': ['sudo ln -st src/inc a.log'], 'tar': ['sudo tar uf t.tar src', 'sudo tar rf t.tar src/main.c']}  # root adds these, and we can't see what they are
+KNOWN_UNSEEN_DECLINED = {'cp': ['sudo cp -r docs b.log src/inc', 'sudo cp a.log src/inc/new.txt'], 'ln': ['sudo ln -st src/inc a.log'], 'tar': ['sudo tar uf t.tar src', 'sudo tar rf t.tar src/main.c'],
+    'unzip': ['sudo unzip -o -f t.zip', "sudo unzip -fo t.zip 'src/*.c'"], 'zip': ['sudo zip -ur t.zip src', 'sudo zip -f t.zip', 'sudo zip new src/main.c', 'sudo zip src/new.zip a.log', 'sudo zip shut.txt a.log', 'sudo zip -d shut.txt a.log']}  # root adds these, and we can't see what they are
 KNOWN_SETUID = {  # a.log runs with the rights of its owner and group. Linux ends that on a write, even when nothing else changes
     'truncate': [
         "truncate -s '>1' a.log",
@@ -2523,6 +2525,8 @@ def one(job):
         good = not dele and made == fresh and diff <= chg
     elif k in ('redir', 'dd', 'tee'):
         good = dele == gone and made == fresh and diff <= chg and all(x in a for x in chg)
+    elif k in PACKERS and '\nmore\n' in '\n' + out and BEHIND.match(c):  # "at least", because root may look where you may not
+        good = dele <= gone and made <= fresh and chg <= diff | written
     elif k in PACKERS:  # the new file may be the same as the old one, but then it was still written
         good = dele == gone and made == fresh and diff <= chg and chg <= diff | written
     elif k.startswith('tar'):  # what it unpacks may be the same as what was there, but then it was still written

@@ -175,7 +175,7 @@ _owl_unzip_in() { # folder in the archive : P becomes its place, with a / at the
   elif [[ -d $b ]]; then
     if [[ -L $b ]]; then K=$(realpath -- "$b"); for up in "${real_[@]}"; do [[ $up == "$K" ]] && { why="$f puts files into $b and also where that link leads"; return 1; }; done; else K+=/${1##*/}; fi
   elif [[ -e $b || -L $b ]]; then at[/$1]='!'; return 1
-  elif [[ $fresh ]]; then at[/$1]='!'; return 2
+  elif [[ $fresh ]]; then (( me == EUID )) || _owl_hidden "$b"; at[/$1]='!'; return 2
   else new[$b]=d; order+=("$b"); K+=/${1##*/}; fi
   P=$b/ at[/$1]=$P real_[/$1]=$K
 }
@@ -194,7 +194,7 @@ _owl_unzip_put() { # name type : one name from the list. j is its number
     [[ ${new[$q]} == "$t" ]] || new[$q]=$t; return
   fi
   if [[ -d $q && ! -L $q ]]; then why="$q is a folder, and $f has a file with that name"; return; fi
-  if [[ ! -e $q && ! -L $q ]]; then [[ $fresh ]] && return; new[$q]=$t; order+=("$q"); return; fi
+  if [[ ! -e $q && ! -L $q ]]; then [[ $fresh ]] && { (( me == EUID )) || _owl_hidden "$q"; return; }; new[$q]=$t; order+=("$q"); return; fi
   if [[ $newer$fresh && ! -L $q ]]; then
     s=$(stat -c %Y -- "$q")
     (( dt[j] - s == 1 && s % 2 )) && { why="$q and the one in $f are almost equally old"; return; }
