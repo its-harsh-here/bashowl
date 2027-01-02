@@ -190,5 +190,6 @@ _owl_find() { # looks with the same words, but writes down a name wherever the r
   [[ $quit && $stay${busy[0]} ]] && { why="-quit after a folder that find cannot delete is not covered yet"; return; }
   [[ $stay == 1 ]] && _owl_fails "folders that still hold other files stay"
   case ${#busy[@]} in 0) ;; 1) _owl_fails "${busy[0]} is where a disk or folder is attached, so it stays" ;; *) _owl_fails "disks or folders are attached at ${busy[0]} and ${busy[1]}, so these stay" ;; esac
+  (( me == EUID || me == 0 )) || late=1                                      # they may not open the same folders as you
   del+=("${list[@]}"); [[ $late && $last != fail ]] && last=maybe
 }

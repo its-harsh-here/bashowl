@@ -152,6 +152,7 @@ _owl_sed() {
     if [[ $suffix ]]; then
       b=${backs[at]} t=.; [[ $b == */* ]] && t=${b%/*} && t=${t:-/}
       if [[ ! -d $t || -d $b ]]; then
+        (( me != EUID )) && _owl_hidden "$t" && return
         if [[ -d $b ]]; then err="$b is a folder"; else err="there is no folder $t for the old version"; fi; _owl_fails "$err, so sed stops there"; break
       fi
       _owl_mounted "$b" && { _owl_fails "$b is attached from somewhere else, so sed cannot replace it and stops there"; break; }

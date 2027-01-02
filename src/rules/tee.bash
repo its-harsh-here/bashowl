@@ -28,6 +28,7 @@ _owl_tee() { # something | tee [-a] file...
   _owl_words "$@" && _owl_only aip '--append|--ignore-interrupts' || return
   local f t l=() keys=()
   for f in "${args[@]}"; do
+    (( me != EUID )) && [[ ! -e $f ]] && _owl_hidden "$f" && return
     [[ $f == */?(.) && ! -d $f ]] && { _owl_fails "there is no folder ${f%/*}, so tee skips it"; continue; }
     [[ -L $f ]] && { [[ -e $f ]] || { why="$f is a broken link"; return; }; f=$(realpath -- "$f"); f=${f#"$PWD"/}; }
     [[ $f != */* || -d ${f%/*}/ ]] || { _owl_fails "there is no folder ${f%/*}, so tee skips it"; continue; }

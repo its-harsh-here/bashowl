@@ -329,6 +329,7 @@ _owl_tar_lines() { # options... : a list from tar into nm, ty, lk, mt, md and ow
               for l in "${names[@]}"; do l=${l//[\"\']/}; [[ ${l%"${l##*[!/]}"} == "${err%"${err##*[!/]}"}" ]] && hidden=1; done
               l=.; [[ $err == */* ]] && l=${err%/*}/; [[ -r $l ]] || hidden=1
             fi ;;
+          *": Permission denied"*) (( me != EUID )) && { _owl_tar_says "${m%: Permission denied*}"; why="you may not read $err"; }; _owl_tar_says "$m"; bad=1 says+=("tar reports: $err") ;;
           *) _owl_tar_says "$m"; bad=1 says+=("tar reports: $err") ;;
         esac ;;
     esac
@@ -353,7 +354,7 @@ _owl_tar_read() { # -t only reads. Whether it ends with an error matters only wh
   args=("$f") last=unknown; [[ $sep == @('&&'|'||') ]] || return
   if [[ $f == - || -e $f && ! -f $f && ! -d $f ]]; then last=maybe; return; fi
   for q in "${pass[@]}"; do [[ $q == --directory=* ]] && last=maybe || u+=("$q"); done; [[ $last == maybe ]] && return
-  _owl_tar_lines -tv --quoting-style=c --file="$f" --force-local ${zip:+"$zip"} "${u[@]}"
+  _owl_tar_lines -tv --quoting-style=c --file="$f" --force-local ${zip:+"$zip"} "${u[@]}"; [[ $why ]] && return
   case $ended in ok) last=ok ;; part) ;; *) last=fail; note+=("${says[@]:0:2}") ;; esac
 }
 
@@ -389,7 +390,7 @@ _owl_tar_pack() {
   [[ -e $f ]] || for p in "${names[@]}"; do [[ $(realpath -ms -- "$p") == "$(realpath -ms -- "$f")" ]] && { why="$f is also among the files it packs"; return; }; done
   head=0; for p in '-S' '-H[!gouv]*' --posix '--pax-option*' --acls --selinux '--xattrs*'; do _owl_tar_has "$p" && head=2048; done    # these make longer headers
   if [[ $named || $pass ]]; then                                            # without names it still looks at its options
-    [[ $named ]] || pass+=(--files-from=/dev/null); _owl_tar_lines -cvv --full-time --quoting-style=c --file=/dev/null --force-local ${incr:+-G} "${pass[@]}"
+    [[ $named ]] || pass+=(--files-from=/dev/null); _owl_tar_lines -cvv --full-time --quoting-style=c --file=/dev/null --force-local ${incr:+-G} "${pass[@]}"; [[ $why ]] && return
     if [[ $ended == usage ]]; then _owl_fails "tar stops with an error: ${says[0]#tar reports: }"; job=none; return; fi
     [[ $verify && $ended != ok ]] && { why="-W is not covered yet when something goes wrong: ${says[0]}"; return; }
     [[ $prog && $fatal ]] && { why="tar will stop halfway, and may have made $f by then or not: ${says[0]}"; return; }    # the program that packs opens it, at its own pace
@@ -552,7 +553,7 @@ _owl_tar_change() { # -A and --delete
   if [[ $job == A ]]; then                                                  # do its options go together?
     u=(); for p in "${pass[@]}"; do [[ $p == @(-o|--add-file=*) ]] || u+=("$p"); done
     if (( ${#u[@]} )); then
-      _owl_tar_lines -cvv --file=/dev/null --files-from=/dev/null "${u[@]}"
+      _owl_tar_lines -cvv --file=/dev/null --files-from=/dev/null "${u[@]}"; [[ $why ]] && return
       [[ $ended == usage ]] && { _owl_fails "tar stops with an error: ${says[0]#tar reports: }"; job=none; return; }
     fi
   fi
@@ -570,7 +571,7 @@ _owl_tar_change() { # -A and --delete
     [[ $ask && $names ]] && note=("${note[@]:0:n[6]}" "it will ask about each archive first" "${note[@]:n[6]}")
   elif (( there )); then last=fail
   elif (( ${#names[@]} )); then
-    _owl_tar_lines -tv --full-time --quoting-style=c --file="$f" --force-local "${pass[@]}"
+    _owl_tar_lines -tv --full-time --quoting-style=c --file="$f" --force-local "${pass[@]}"; [[ $why ]] && return
     [[ $up || $bad || $ended == usage ]] && { why="tar reports a problem with $f: ${says[0]#tar reports: }"; return; }
     note+=("${says[@]:0:2}"); [[ $ended == ok ]] || last=fail; (( ${#nm[@]} )) || return
     [[ $ended == part ]] && last=unknown
@@ -598,7 +599,7 @@ _owl_tar_unpack() {
   for q in "${pass[@]}"; do
     [[ $q == --directory=* ]] || u+=("$q"); done                            # where it goes doesn't change what is in the list
   list=(-tv --full-time --quoting-style=c --show-transformed-names --file="$f" --force-local ${zip:+"$zip"} "${u[@]}"); u=()
-  _owl_tar_lines "${list[@]}"
+  _owl_tar_lines "${list[@]}"; [[ $why ]] && return
   if (( ! ${#nm[@]} )) && [[ $ended != ok ]]; then
     note+=("${says[@]:0:2}"); (( ${#says[@]} )) || note+=("tar stops with an error"); last=fail; return
   fi

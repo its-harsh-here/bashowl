@@ -650,14 +650,14 @@ _owl_redirect() { # operator word
   (( ${#reply[@]} == 1 )) || { why="$w is not a single file name"; return; }
   w=${reply[0]}; lost=$base_lost; [[ $lost ]] && _owl_lost "$w" && return
   if [[ $op == '<' ]]; then
-    if [[ ! -e $w ]]; then                                                 # unless an earlier > has just made it
+    if [[ ! -e $w ]]; then (( me != EUID )) && _owl_hidden "$w" && return  # unless an earlier > has just made it
       _owl_once "$w" "${opened[@]}" || return; for p in "${keys[@]:1}"; do [[ $p == "${keys[0]}" ]] && return; done; _owl_dead "$w does not exist"
     elif ! _owl_may r "$w"; then _owl_dead "${base_login:-you} may not read $w${wrapped:+, and $wrapped does not cover the < part}"; fi
     return
   fi
   if [[ -d $w ]]; then _owl_dead "$w is a folder"; return; fi
   [[ -c $w || -b $w || -p $w || $w == /dev/* ]] && return
-  if [[ $w == */* && ! -d ${w%/*}/ ]]; then _owl_dead "there is no folder ${w%/*}"; return; fi
+  if [[ $w == */* && ! -d ${w%/*}/ ]]; then (( me != EUID )) && _owl_hidden "$w" && return; _owl_dead "there is no folder ${w%/*}"; return; fi
   if [[ -L $w ]]; then [[ -e $w ]] || { why="$w is a broken link"; return; }; w=$(realpath -- "$w"); w=${w#"$PWD"/}; fi
   d=.; [[ $w == */* ]] && d=${w%/*} && d=${d:-/}
   [[ -e $w ]] || (( base_me == EUID )) || { _owl_hidden "$w" && return; }

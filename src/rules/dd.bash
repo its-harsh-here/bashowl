@@ -44,6 +44,7 @@ _owl_dd() {
   elif [[ -e $to && $from -ef $to ]]; then why="dd would read and write the same file"
   elif [[ -e $to ]]; then over+=("$to")
   elif [[ $to != */* || -d ${to%/*}/ ]]; then make+=("$to")
+  elif (( me != EUID )) && _owl_hidden "$to"; then return
   else _owl_fails "there is no folder ${to%/*}, so dd will stop"; fi
   [[ -d $from && ! $none ]] && _owl_fails "$from is a folder, so dd has nothing to copy"
 }
