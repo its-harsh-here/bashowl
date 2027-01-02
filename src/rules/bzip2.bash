@@ -101,7 +101,8 @@ _owl_bzip2() {
     _owl_pack_is "$out" "${k%/*}/${out##*/}"
     if [[ $T && ! $force ]]; then _owl_fails "$out exists, so $cmd leaves it alone"; continue
     elif [[ $T == d ]]; then why="$out is a folder, and $cmd deletes it if it is empty"; return
-    elif [[ $T && $T != new ]] && ! _owl_may r "$out"; then _owl_fails "$cmd cannot replace $out"; continue; fi
+    elif [[ $T == l && ! -e $out ]] && _owl_hidden "$(realpath -m -- "$out")"; then return
+    elif [[ $T && $T != new ]] && ! { [[ $T != l || -e $out ]] && _owl_may r "$out"; }; then _owl_fails "$cmd cannot replace $out"; continue; fi
     [[ ! $force && ${hard[$p]} ]] && { _owl_fails "$p has a second name, and $cmd skips such files without -f"; continue; }
     _owl_pack_put || return
   done

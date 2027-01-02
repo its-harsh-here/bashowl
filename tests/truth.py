@@ -897,7 +897,7 @@ for x in '.gz gzip' '.bz2 bzip2' '.xz xz' '.lzma xz -F lzma' '.zst zstd'; do
     echo packed | $t -c > new$e; echo other | $t -c > a.log$e; echo tar | $t -c > src/b.log$e; head -c 15 new$e > cut$e; echo nothing > no$e; ln -s new$e way$e
     echo 1 | $t -c > two$e; ln two$e second$e; mkdir full$e
 done
-echo 1 > full; mkdir box box2.gz; cp new.gz box.gz; cp new.gz src/..gz; ln -s gone dead.gz; cp new.gz dead.gz.gz; cp new.gz twice.tgz.gz; echo packed | gzip > tail.gz; echo more >> tail.gz; chmod 0 two.zst; echo 1 > two; zstd -qc full > link.zst; zstd -qc full > src/.tzst
+echo 1 > full; mkdir box box2.gz; cp new.gz box.gz; cp new.gz src/..gz; ln -s gone dead.gz; cp new.bz2 lost.bz2; cp new.gz dead.gz.gz; cp new.gz twice.tgz.gz; echo packed | gzip > tail.gz; echo more >> tail.gz; chmod 0 two.zst; echo 1 > two; zstd -qc full > link.zst; zstd -qc full > src/.tzst
 '''
 
 # Mistakes we made once, and commands close to them. Every run tries these too, in a folder where all the files are there.
@@ -2140,6 +2140,7 @@ KNOWN_SHUT_COPY = {  # Also with build read-only. cp --parents makes the copy of
 KNOWN_KEPT_DOCS = {'cp': ['cp -a --parents docs/img docs/notes.txt other && cp a.log new.txt']}  # here cp makes no folder on the way, so it leaves other/docs alone
 KNOWN_SHUT_DOCS = {'cp': ['cp -p --parents docs/img/logo.png docs/notes.txt other']}  # other/docs is there, and -p makes it read-only like docs
 KNOWN_BEHIND = {
+    'bzip2': ['sudo bzip2 -df lost.bz2 || cp a.log new.txt', "su -c 'bzip2 -df lost.bz2 new.bz2'"],  # lost leads nowhere, and even root's bzip2 doesn't replace that
     'mktemp': ["su -c 'mktemp new.XXXX --tmpdir -p src -t'", "su -c 'mktemp -p docs new.XXXX'"],  # Behind sudo and the like, or in another shell. Each is filed under the command it runs
     'rm': [
         'sudo cd src; rm *.log',
