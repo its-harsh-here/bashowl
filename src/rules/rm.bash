@@ -218,7 +218,7 @@ _owl_rm_allowed() { # will rm ask about read-only files?
   local p d i ro=()
   for p in "${del[@]:n[0]}"; do
     [[ ${kind[$p]} == l ]] && continue
-    [[ ${kind[$p]} == d ]] && ! { _owl_may r "$p" && { [[ -r $p ]] || _owl_may x "$p"; }; } && { why="you may not look inside ${p#./}"; return; }
+    [[ ${kind[$p]} == d ]] && ! { _owl_may r "$p" && { [[ -r $p ]] || _owl_may x "$p"; }; } && ! _owl_kernels "$p" && { why="you may not look inside ${p#./}"; return; }
     _owl_may w "$p" || ro+=("${p#./}")
   done
   [[ $asks ]] && (( ${#ro[@]} || more )) || return 0

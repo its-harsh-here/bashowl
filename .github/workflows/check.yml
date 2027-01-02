@@ -76,6 +76,9 @@ jobs:
       - name: Next to attached disks
         if: ${{ !cancelled() }}
         run: python3 tests/mounts.py $IMAGE | tee -a numbers
+      - name: Files whose owner the container doesn't know
+        if: ${{ !cancelled() }}
+        run: python3 tests/strangers.py $IMAGE | tee -a numbers
       - name: Typing in a real terminal
         if: ${{ !cancelled() }}
         run: make -j3 -O -k live.$IMAGE setups.$IMAGE mirror.$IMAGE lines.$IMAGE | tee -a numbers

@@ -263,7 +263,9 @@ _owl_may() { # rights path : may whoever runs this command do that? Rights are r
   [[ ( $1 != *r* || -r $2 ) && ( $1 != *w* || -w $2 ) && ( $1 != *x* || -x $2 ) ]]
 }
 _owl_read() { _owl_may r "$1" || return 1; [[ -r $1 ]] || return 2; }      # file : may they read it? 0 yes, 1 no, 2 yes, but you may not, so bashowl can't look
-_owl_owns() { if [[ $as ]]; then bashowl may o "$me" "$as" "$1"; else [[ -O $1 ]]; fi; }     # path : does it belong to whoever runs this command?
+_owl_owns() { # path : does it belong to whoever runs this command?
+  if [[ $as ]]; then bashowl may o "$me" "$as" "$1"; elif (( ! me )) && [[ $confined == ids ]]; then _owl_holds "$1" "$(stat -L -c %u -- "$1")"; else [[ -O $1 ]]; fi
+}
 _owl_groups() { groups=" ${as:-$(command id -G)} "; }                     # the groups of whoever runs this command, the main one first for others
 _owl_umask() { # fills mask with the umask the command gets
   mask=$(( 8#$(umask) )); [[ $masked ]] || return 0
@@ -316,12 +318,16 @@ _owl_allowed() {
   for p in "${in[@]}"; do
     p=${p%"${p##*[!/]}"}; d=.; [[ $p == */* ]] && d=${p%/*} && d=${d:-/}
     if [[ ! ${seen[$d]} ]]; then
-      seen[$d]=1; [[ -d $d ]] && ! _owl_may wx "$d" && { [[ $d == . ]] && d="this folder"; why="you may not change what is in $d"; return; }
+      seen[$d]=1; [[ -d $d ]] && ! _owl_may wx "$d" && { _owl_kernels "$d" && continue
+        [[ $d == . ]] && d="this folder"; why="you may not change what is in $d"; return; }
     fi
     [[ -k $d && ( -e $p || -L $p ) ]] && ! _owl_owns_name "$p" && ! _owl_owns "$d" && { why="$p belongs to someone else"; return; }
   done
 }
 
+_owl_kernels() { # folder : root can't delete what the kernel puts there, in a container or not, and the row about attached disks says so
+  (( ! me )) && [[ $cmd == rm ]] && [[ $1/ == /@(proc|sys)/* || $1 != /* && $(realpath -m -- "$1")/ == /@(proc|sys)/* ]]
+}
 _owl_owns_name() { if [[ -L $1 ]]; then [[ $(stat -c %u -- "$1") == "$me" ]]; else _owl_owns "$1"; fi; }    # for a link, the link itself
 
 # A disk, folder or file can be attached at a name from somewhere else, as /etc/hosts is in a container. Such a name can't be deleted, renamed
@@ -512,7 +518,7 @@ _owl_mark() { local i; for (( i = ${#ways[@]}; i < ${#chg[@]}; i++ )); do ways[i
 _owl_count() { count=$(( ${#del[@]} + ${#over[@]} + ${#make[@]} + ${#chg[@]} + ${#moved[@]} + ${#back[@]} + ${#warn[@]} + ${#blind[@]} )); }
 
 _owl_command() { # separator words... : one command from the line
-  local lost=$base_lost me=$base_me as=$base_as root=$base_root scrub=$base_scrub masked=$base_masked login=$base_login home= goes= code= shell= rest=() ended= wrapped= theirs_not= from= lean= dashed= plainly=
+  local lost=$base_lost me=$base_me as=$base_as root=$base_root scrub=$base_scrub masked=$base_masked login=$base_login home= goes= code= shell= rest=() ended= wrapped= theirs_not= from= lean= dashed= plainly= confined=
   local sep=$1 cmd= neg= dead= before count n words=() redir=() m opened=() how=() w i rule asks= stdin= needs= looks= ran= unnamed= outside= alien= given= help= names= tokens=("${@:2}") source=$who path= hup=; shift
   (( $# )) || return
   _owl_count; before=$count; n=(${#del[@]} ${#over[@]} ${#make[@]} ${#chg[@]} ${#moved[@]} ${#warn[@]} ${#note[@]} ${#back[@]} ${#blind[@]})
@@ -612,6 +618,7 @@ _owl_command() { # separator words... : one command from the line
   fi
   [[ $why || ! $rule ]] || _owl_attached
   [[ ! $why ]] && (( me )) && { _owl_allowed; [[ ! $why && $rule ]] && declare -F "${rule}_allowed" >/dev/null && "${rule}_allowed"; }
+  [[ ! $why && $rule ]] && (( me == 0 || me == 65534 )) && _owl_load chmod && _owl_weak && _owl_strangers "$@"
   [[ ! $why ]] && (( me != EUID )) && _owl_unsure_names
   [[ $lost && ! $why ]] && for w in "${del[@]:n[0]}" "${over[@]:n[1]}" "${make[@]:n[2]}" "${chg[@]:n[3]}" "${moved[@]:n[4]}" "${back[@]:n[7]}"; do
     [[ $w == /* ]] || { why="$lost, and you may not look in there"; return; }

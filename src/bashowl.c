@@ -337,6 +337,16 @@ static int may(const char *want, uid_t uid, const char *groups, const char *path
 
 static int may_as(const char *want, const char *uid, const char *groups, const char *path) { return may(want, number(&uid), groups, path); }
 
+/* May root in a container change the permissions of this file? Linux allows O_NOATIME to exactly those who may. Opening a file or folder to
+   read changes nothing, and the rest is never opened. 0 yes, 1 no, 2 can't tell. */
+static int holds(const char *path) {
+  struct stat st; int fd;
+  if (stat(path, &st) || (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode))) return 2;
+  if ((fd = open(path, O_RDONLY | O_NOATIME | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)) < 0) return errno == EPERM ? 1 : 2;
+  close(fd);
+  return 0;
+}
+
 /* Runs in the copy. The copy must never run the user's traps, or trip over options such as "set -e". */
 static int run_engine(const char *line) {
   static const char off[] = "euxv"; long i;
@@ -578,6 +588,7 @@ static int say(WORD_LIST *args) {
   if (!strcmp(verb, "forget")) return find_variable("OWL_TOK") ? forget(!!args->next) : 2;
   if (!strcmp(verb, "may") && args->next && args->next->next && args->next->next->next && args->next->next->next->next)
     return may_as(args->next->word->word, args->next->next->word->word, args->next->next->next->word->word, args->next->next->next->next->word->word);
+  if (!strcmp(verb, "holds") && args->next) return holds(args->next->word->word);
   if (!strcmp(verb, "runs")) {
     void *reply = find_variable("reply");
     for (args = args->next; args && reply; args = args->next) if (runs_code(args->word->word)) { bind_array_element(reply, 0, args->word->word, 0); return 0; }

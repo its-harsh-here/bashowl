@@ -74,7 +74,7 @@ _owl_cp() {
     [[ ! ${swap[$p]} ]] && ! _owl_owns "$p" && _owl_may w "$p" && { foreign=$p; break; }
   done
   [[ $foreign ]] && _owl_fails "$foreign belongs to someone else, so cp can't keep the permissions or dates there"
-  [[ ! $why ]] && (( me )) && ! _owl_has '' attributes-only && ! _owl_keeps_mode && _owl_loses_rights
+  [[ ! $why ]] && { (( me )) || { _owl_load chmod && _owl_weak; }; } && ! _owl_has '' attributes-only && ! _owl_keeps_mode && _owl_loses_rights
 }
 _owl_keeps_mode() { # do the copies get the permissions of the sources?
   local f keep=; for f in "${flags[@]}"; do

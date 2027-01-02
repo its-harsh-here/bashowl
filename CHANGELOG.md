@@ -6,6 +6,8 @@ New:
 
 - Previews for `chown`, `chgrp`, `touch`, `mkdir`, `mktemp`, `mkfifo`, `mknod` and `truncate`, with all their options but `truncate -o`.
 - `chmod` knows all its options and modes, among them `--reference`, `-h`, `g=u` and `+t`.
+- In a container such as podman's, root may not change files of users the container doesn't know. Previews know that now, and behind `sudo`
+  they say "no preview" for such files.
 - `chown` warns when a program loses the right to run with the rights of its owner, which happens even when it gets the same owner again.
 - `tar` with all its options: unpacking with `--strip-components`, `--exclude`, `--one-top-level`, `-k`, `-U`, `--backup` or only some files,
   making an archive, adding to one (`-r`, `-u`, `-A`) and taking out of one (`--delete`). `tar cf old.tar folder` used to say nothing when it

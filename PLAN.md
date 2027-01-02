@@ -177,9 +177,8 @@ tool's own simulation or with recorded output, and the pull request says which. 
   Check: a fake `sudo` that writes down every call stays empty through all tests, and a preview of a folder the person may not open says "at least".
 - [x] It can stay on in root's shell.
   Check: all tests pass as root too, inside a container. `make check-root` does that.
-- [ ] Root inside a container such as podman has fewer rights: it can't change files whose owner the container doesn't know, or give files to such a user.
-  Previews with `sudo` may not know that yet; nobody has tested it.
-  Check: real runs in podman without root, with files of such an owner.
+- [x] Root inside a container such as podman has fewer rights: it can't change files whose owner the container doesn't know, or give files to such a user.
+  Check: real runs in podman without root, with files of such an owner: `tests/strangers.py`.
 - [ ] `apt`, `apt-get` and `dpkg`, among them `apt remove`. The answer comes from `apt-get -s`.
   Check: compared with what really gets installed and removed, in a container with a local package folder.
 - [ ] `systemctl`, among them `systemctl stop`, and `service`: what is running, who uses it, what depends on it.

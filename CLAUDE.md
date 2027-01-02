@@ -21,6 +21,7 @@ and when a command is finished, and docs/decisions.md the choices already made.
 - The Debian package, built, checked and tested in clean containers, 64 and 32 bits, a minute: `make check-package` (needs podman or docker)
 - Empty variables and `rm`, in containers: `python3 tests/empty.py` (needs pyte, and podman or docker)
 - What `rm` asks about read-only files, in containers: `python3 tests/asks.py` (the same needs)
+- Files whose owner a container doesn't know: `python3 tests/strangers.py 13 fedora` (needs podman, as an ordinary user)
 - Folders where a disk is attached, in containers: `python3 tests/mounts.py 12 13 testing` (needs podman or docker)
 - A folder with 100,000 files: `python3 tests/many.py` (part of `make check`)
 - Only some commands, while working on them: `python3 tests/truth.py 1000 --only mv,cp --made-up --image bashowl-test:13 --removals`

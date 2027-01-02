@@ -75,7 +75,7 @@ _owl_owner() {
 _owl_chown_one() {
   local nu ng drop=
   if [[ $rec && $t == d ]] && ! { [[ -r $p && -x $p ]] && _owl_may rx "$p"; }; then
-    if (( ! me )); then more=1
+    if (( ! me )) && ! { (( me == EUID )) && _owl_weak; }; then more=1
     elif _owl_may rx "$p"; then more=1
     else
       skip=$p; if _owl_may r "$p"; then _owl_empty "$p" || _owl_fails "you may not look inside $p"; else _owl_fails "you may not look inside $p"; return; fi
@@ -89,7 +89,8 @@ _owl_chown_one() {
   [[ $from ]] && { [[ $from_u && $u != "$from_u" || $from_g && $g != "$from_g" ]] && return; }
   been[$ino]=1 nu=${uid:-$u} ng=${gid:-$g}
   [[ $t != [dl] ]] && (( m & 04000 || (m & 02010) == 02010 )) && drop=1     # Linux then takes these bits away, even when the owner stays the same
-  if (( me && u != me )); then [[ $uid$gid || $drop ]] && { (( theirs++ )) || their=$p; }; return; fi
+  if (( g == 65534 && u != 65534 )) && _owl_weak; then why="this container may not know the group of $p"; return; fi
+  if (( u != me )) && ! _owl_holds "$p" "$u"; then [[ $why ]] && return; [[ $uid$gid || $drop ]] && { (( theirs++ )) || their=$p; }; return; fi
   if (( me )); then
     [[ $nu == "$u" ]] || { (( gives++ )) || note+=("only root may give files to someone else, so $cmd will refuse"); last=fail; return; }
     [[ $ng == "$g" ]] || _owl_member "$ng" || { (( gives++ )) || note+=("you are not in that group, so $cmd will refuse"); last=fail; return; }
@@ -133,6 +134,10 @@ _owl_change_owner() { # for chown, and for chgrp with group set
     [[ $follow == P && $opts == *D* ]] && { _owl_fails "$cmd -R --dereference needs -H or -L"; return; }
     w=${opts//[!pn]/}; [[ ${w: -1} == p ]] && for w in "${args[@]}"; do [[ $w -ef / ]] && { why="--preserve-root with / is not covered yet"; return; }; done
   elif [[ $opts != *h* ]]; then follow=H; fi
+  if [[ $uid$gid ]] && _owl_weak && [[ $confined == ids ]]; then           # root can't give files to somebody the container doesn't know
+    [[ ! $uid ]] || _owl_known uid "$uid" || (( $? == 2 )) || { _owl_fails "this container has no user with the number $uid, so $cmd will refuse"; last=maybe; return; }
+    [[ ! $gid ]] || _owl_known gid "$gid" || (( $? == 2 )) || { _owl_fails "this container has no group with the number $gid, so $cmd will refuse"; last=maybe; return; }
+  fi
   _owl_enough; _owl_walk _owl_chown_one "${args[@]}"; [[ $why ]] && return
   _owl_others
   _owl_dropped

@@ -9,7 +9,7 @@ import glob, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # These exist, but aren't for people: the engine asks the plugin with "expand", "forget", "kind", "may", "runs" and "split", and the tests read BASHOWL_RAW.
-INTERNAL = {'expand', 'forget', 'kind', 'may', 'runs', 'split', 'BASHOWL_RAW'}
+INTERNAL = {'expand', 'forget', 'holds', 'kind', 'may', 'runs', 'split', 'BASHOWL_RAW'}
 res = []
 
 

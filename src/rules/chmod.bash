@@ -144,7 +144,7 @@ _owl_chmod_one() {
   [[ ${been[$ino]} ]] && return                                            # once more, with the same mode: nothing new
   old=${now[$ino]:-$m}; [[ $t == d ]] && key=1
   if [[ $opts == *h* && $link ]]; then [[ $t == d ]] || return; new=$old      # the link stays as it is, and so does what it leads to
-  elif [[ $me != 0 && $u != "$me" ]]; then (( theirs++ )) || their=$p; new=$old
+  elif ! _owl_holds "$p" "$u"; then [[ $why ]] && return; (( theirs++ )) || their=$p; new=$old
   else
     if [[ ! ${done[$key,$old]} ]]; then
       _owl_adjust $old ${key:-0} 0; naive=$new; _owl_adjust $old ${key:-0} $mask
@@ -164,11 +164,12 @@ _owl_chmod_one() {
     fi
     now[$ino]=$new
   fi
-  if [[ $t == f && ${same[$key,$m]} && ( $me == 0 || $u == "$me" ) ]] && (( now[$ino] ? now[$ino] == new : 1 )); then
+  (( new & 02000 && g == 65534 )) && _owl_weak && { why="this container may not know the group of $p"; return; }
+  if [[ $t == f && ${same[$key,$m]} && ( $me == 0 && $u != 65534 || $u == "$me" ) ]] && (( now[$ino] ? now[$ino] == new : 1 )); then
     been[$ino]=1; [[ $link ]] || (( new & 06000 )) || { like[$sig]=-; (( new != m )) && like[$sig]=$what; }
   fi
   [[ $t == d ]] || return
-  w=; if (( ! me )); then [[ $rec && ! ( -r $p && -x $p ) ]] && more=1; return; fi
+  w=; if (( ! me )) && ! { (( me == EUID )) && _owl_weak; }; then [[ $rec && ! ( -r $p && -x $p ) ]] && more=1; return; fi
   if [[ $u == "$me" ]]; then
     (( new & 0100 )) || { if [[ $top ]]; then w=${real[k]}; else w=$(realpath -- "$p"); fi; shut[${w:-/}]=$p; w=1; }
     (( new & 0400 )) || w=2
@@ -187,15 +188,59 @@ _owl_through() { # path : does it lead through a folder that is closed by then, 
   return 1
 }
 _owl_stuck() { # something you could change, but not written to either: a read-only disk, or a file locked with chattr
-  [[ $t != l ]] && (( me == 0 || u == me && m & 0200 )) && ! _owl_may w "$p" && why="$p cannot be changed: its disk is read-only, or the file is locked"
+  [[ $t != l ]] && (( me == 0 && u != 65534 || u == me && m & 0200 )) && ! _owl_may w "$p" && why="$p cannot be changed: its disk is read-only, or the file is locked"
 }
 _owl_member() { [[ $groups ]] || _owl_groups; [[ $groups == *" $1 "* ]]; }   # are you in this group?
 _owl_can() { # the number of a right, from capabilities(7). Has root got it? 0 yes, 1 only for what belongs to its container, 2 no
   local k v w
-  while read -r k v; do [[ $k == CapBnd: ]] && break; done 2>/dev/null </proc/self/status
-  [[ $k == CapBnd: ]] && (( ! (16#$v >> $1 & 1) )) && return 2
+  w=CapBnd:; (( me != EUID )) || w=CapEff:                                       # what root could get, and for root at the keyboard what it has
+  while read -r k v; do [[ $k == "$w" ]] && break; done 2>/dev/null </proc/self/status
+  [[ $k == "$w" ]] && (( ! (16#$v >> $1 & 1) )) && (( ! me )) && return 2
   read -r k v w 2>/dev/null </proc/self/uid_map && [[ "$k $v $w" != '0 0 4294967295' ]] && return 1
   return 0
+}
+# In a container that an ordinary user started, root is that user, with more rights only over the users the container knows. A file of
+# anybody else shows up as number 65534, which can also be the container's own nobody.
+_owl_weak() { # has root fewer rights here than elsewhere? confined becomes no, ids (only over those users) or less (it lacks some)
+  local k; (( me == 0 || me == 65534 )) || return 1
+  if [[ ! $confined ]]; then confined=no; for k in 0 1 3; do _owl_can $k; case $? in 1) confined=ids ;; 2) confined=less; break ;; esac; done; fi
+  [[ $confined != no ]]
+}
+_owl_known() { # uid or gid, number : does this container know it? 0 yes, 1 no, 2 it shows up as nobody, which can mean both
+  local a b c
+  while read -r a b c; do (( $2 >= a && $2 - a < c )) && { (( $2 == 65534 )) && return 2; return 0; }; done <"/proc/self/$1_map"; return 1
+}
+_owl_holds() { # path, the number of its owner : may whoever runs this change its permissions and times?
+  (( $2 == me && me != 65534 )) && return; _owl_weak || { (( $2 == me || me == 0 )); return; }; (( me )) && return 1
+  _owl_known uid "$2"; case $? in 0) return 0 ;; 1) return 1 ;; esac
+  (( me != EUID )) || { bashowl holds "$1"; case $? in 0) return 0 ;; 1) return 1 ;; esac; }
+  why="this container may not know who owns $1"; return 1
+}
+_owl_strangers() { # words... : after a rule, where root has fewer rights. Declines what the rule could not know
+  [[ $last == fail ]] && (( ${#del[@]} + ${#over[@]} + ${#make[@]} + ${#chg[@]} + ${#moved[@]} + ${#back[@]} == n[0] + n[1] + n[2] + n[3] + n[4] + n[7] )) && return   # refused already
+  local p d i shut=() in=("${over[@]:n[1]}" "${chg[@]:n[3]}") is=(-uid 65534 -o -gid 65534); local -A all=()
+  if [[ $confined == ids ]] && (( me == EUID && me == 0 )); then           # Linux answers for root at the keyboard, and only a change of owner needs more
+    _owl_allowed; [[ ! $why ]] && declare -F "${rule}_allowed" >/dev/null && "${rule}_allowed"; [[ $why ]] && return
+    case $cmd in
+      rm|rmdir|mkdir|unlink|truncate|chmod|chown|chgrp|touch|tee|dd|find) return ;;
+      cp) [[ " $*" != *' -'[!-]*([!\\ ])[adp]* && " $*" != *' --'@(a|p)* ]] && return ;;             # a plain copy is a new file of root's own
+      mv) for (( i = n[4]; i < ${#moved[@]}; i += 2 )); do                 # on one disk, the file only gets another name
+          d=.; [[ ${moved[i+1]} == */* ]] && d=${moved[i+1]%/*}/; [[ -e $d && $(stat -c %d -- "${moved[i]}") == "$(stat -L -c %d -- "$d")" ]] || break
+          done; (( i < ${#moved[@]} )) || return ;;
+    esac; in+=("${args[@]}")
+  else
+    in+=("${args[@]}" "${del[@]:n[0]}" "${make[@]:n[2]}" "${moved[@]:n[4]}" "${back[@]:n[7]}")
+    [[ $confined == less ]] && { is=('!' -uid 0); [[ $cmd == @(chown|chgrp) ]] && { why="root has fewer rights than usual in this container"; return; }; }
+  fi
+  for p in "${in[@]}"; do
+    [[ $p ]] || continue; [[ $p == [/.]* ]] || p=./$p
+    [[ -e $p || -L $p ]] && all[$p]=1
+    d=${p%"${p##*[!/]}"}; while [[ $d == */* ]]; do d=${d%/*}; [[ -d ${d:-/} ]] && shut+=("${d:-/}"); done
+  done
+  p=; (( ${#all[@]} )) && IFS= read -r -d '' p < <(find -H "${!all[@]}" \( "${is[@]}" \) -print0 -quit 2>/dev/null)
+  [[ $p ]] || (( ! ${#shut[@]} )) || IFS= read -r -d '' p < <(find -H "${shut[@]}" -maxdepth 0 \( "${is[@]}" \) -print0 -quit 2>/dev/null)
+  [[ $p ]] || return 0; [[ $p == ./[!/]* ]] && p=${p#./}
+  if [[ $confined == less ]]; then why="root has fewer rights than usual in this container"; else why="this container may not know who owns $p"; fi
 }
 _owl_dropped() { # dropped files, the first is drops, lose the setuid or setgid bit
   (( ! dropped )) || warn+=("$drops$( (( dropped > 1 )) && echo " and $(( dropped - 1 )) more") will no longer run with the rights of its owner or group")
