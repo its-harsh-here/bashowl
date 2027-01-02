@@ -66,6 +66,10 @@ _owl_mkdir() {
     for (( x = 0; x < ${#path[@]}; x++ )); do
       c=${path[x]}; [[ $c ]] || continue
       [[ -d $f$c/ ]] && { f+=$c/; continue; }
+      if [[ $c == . && ! $root ]] && (( EUID )); then                       # new/. needs to go into a folder that this command made with -m
+        w=${real[i]}; for rest in "${path[@]:x+1}"; do [[ $rest && $rest != @(.|..) ]] && w=${w%/*}; done
+        t=${done[$w]}; [[ $t ]] && (( ! (t & 0100) )) && { _owl_fails "you may not look inside ${f%/} by then"; break; }
+      fi
       [[ $c == . ]] && { (( x == ${#path[@]} - 1 )) && [[ $opts != *p* ]] && _owl_fails "$a exists already"; continue; }
       [[ -e $f$c || -L $f$c ]] && { _owl_fails "$f$c is not a folder"; break; }
       _owl_hidden "$f$c" && return

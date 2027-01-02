@@ -1043,6 +1043,8 @@ KNOWN = {
         "sed -i -e 1d -e '/x/Iq' a.log b.log",
         "sed -n 'w b.log' b.log",
         "sed 's/a/b/w new.txt' a.log",
+        "sed -u 'w new.txt' a.log",
+        'sed -u 5p a.log >> b.log',
         'sed -i "r notes.txt" a.log',
         "sed -i 's/x/y/' a.log nofile b.log || cp a.log new.txt",
         'sed -i -z s/=/:/ a.log',
@@ -1177,6 +1179,10 @@ KNOWN = {
         'mkdir lost/ || cp a.log new.txt',
         'mkdir -p other/../new/x link/new src/new',
         'mkdir -m 0 new new/x || cp a.log new.txt',
+        'mkdir -m ug=rw -p new new/. || cp a.log new.txt',
+        'mkdir -p -m 660 new/. new/. && cp a.log new.txt',
+        'mkdir -p -m 660 new ./new/ && cp a.log new.txt',
+        'mkdir -p -m 700 new new/. && cp a.log new.txt',
         'mkdir -pm 0 new/x new/x/y || cp a.log new.txt',
         'mkdir -m 9 new || cp a.log new.txt',
         'mkdir -m u=rwx,go= new',
@@ -1819,6 +1825,7 @@ def sh(d, script, *a, answer='', root=False, env={}):  # the "|| exit" matters: 
             text=True,
             errors='surrogateescape',
             input=answer,
+            timeout=300,
         )
     return subprocess.run(
         c,
@@ -1827,11 +1834,14 @@ def sh(d, script, *a, answer='', root=False, env={}):  # the "|| exit" matters: 
         text=True,
         errors='surrogateescape',
         input=answer,
+        timeout=300,
     )
 
 
 def prepare(turn):  # everything random happens here, in order, so that a seed gives the same run again
     k, c = cmd()
+    while re.search(r'\bsed\b.* (-[a-zA-Z]*u|--un)', c) and re.search(r'\bw |>>', c):  # sed -u p a.log >> a.log reads what it just wrote, and never ends
+        k, c = cmd()
     D = f'{TOP}/{turn}'
     tree(D)
     edits = [R.random() < 0.6 for _ in range(2)]
@@ -2072,10 +2082,17 @@ def one(job):
     )
 
 
+def in_time(job):  # a command that never ends must not stop the whole run without a word
+    try:
+        return one(job)
+    except subprocess.TimeoutExpired:
+        return job[0], 'wrong', False, job[1], 'this still ran after 5 minutes'
+
+
 with concurrent.futures.ThreadPoolExecutor(min(8, (os.cpu_count() or 2) * 2)) as pool:
     jobs = [] if A.made_up else [*known(KNOWN, 'right'), *known(KNOWN_REMOVALS, 'right'), *known(KNOWN_STRAY, 'declined' if VERSION == '9.1' else 'right'), *known(KNOWN_MIXED, 'declined' if VERSION in ('9.3', '9.4') else 'right'), *known(KNOWN_LOCKED, 'right', 'notes.txt'), *known(KNOWN_DECLINED, 'declined'), *known(KNOWN_SHUT, 'declined', 'build'), *known(KNOWN_SETUID, 'right', 'a.log', 0o6755), *known(KNOWN_CLOSED, 'declined', 'src', 0), *known(KNOWN_OPENED, 'right', 'src', 0)]
-    done = list(pool.map(one, jobs + [prepare(t) for t in range(A.count)]))
-    shown = list(pool.map(one, examples() if A.removals and not A.made_up else []))
+    done = list(pool.map(in_time, jobs + [prepare(t) for t in range(A.count)]))
+    shown = list(pool.map(in_time, examples() if A.removals and not A.made_up else []))
 per = collections.defaultdict(collections.Counter)
 for k, result, *_ in done:
     per[k][result] += 1
