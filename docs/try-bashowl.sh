@@ -6323,6 +6323,7 @@ _owl_tar() {
   (( files )) || { f=-; [[ ${TAPE@a} == *x* && $TAPE ]] && f=$TAPE; }
   [[ $unlink ]] && old=unlink; [[ $out ]] && backup=
   [[ ! $here && ${f%%/*} == ?*:* ]] && { why="tar takes $f for a file on another computer, unless you add --force-local"; return; }
+  [[ $top ]] && _owl_tar_has '--occurrence*' && { why="--occurrence and --one-top-level are not covered together"; return; }    # they make tar forget the rest of a folder
   [[ $top && $out ]] && { why="not every tar does the same with --one-top-level and -O"; return; }
   [[ $job == delete ]] && _owl_tar_has -i && { why="not every tar can take files out of an archive with -i"; return; }
   [[ $incr && $job != [ctd] ]] && { why="an incremental archive is only covered with -c"; return; }
@@ -6429,7 +6430,7 @@ _owl_tar_ask() { # options... : the real tar. Its messages are in English, its l
 }
 _owl_tar_says() { err=${1#*tar: }; err=${err//[\"\']/}; err=${err%"${err##*[! ]}"}; }    # a message from tar, without its name and without quotes
 _owl_tar_lines() { # options... : a list from tar into nm, ty, lk, mt, md and ow. ended says how that went: ok, fail, usage, or part when there are too many
-  local m own s d t rest n l; nm=() ty=() lk=() mt=() md=() ow=() says=() ended=part sum=1024 bad= fatal= up= denied=
+  local m own s d t rest n l; nm=() ty=() lk=() mt=() md=() ow=() says=() ended=part sum=1024 bad= fatal= up= denied= hidden=
   while read -r m own s d t rest; do
     case $m in
       =*) [[ $ended == usage ]] || { ended=fail; [[ $m == =0 ]] && ended=ok; }; break ;;
@@ -6459,7 +6460,13 @@ _owl_tar_lines() { # options... : a list from tar into nm, ty, lk, mt, md and ow
           *": Not found in archive"*) _owl_tar_says "${m%: Not found*}"; says+=("$err is not in ${f/#-/the archive}") ;;
           *": Cannot stat: No such file"* | *": Cannot open: No such file"*) _owl_tar_says "${m%: Cannot *}"
             if [[ $err == *[*?[]* ]]; then says+=("nothing matches $err"); else says+=("$err does not exist"); fi ;;
-          *": Cannot "*": Permission denied"*) denied=1; (( me != EUID )) || { _owl_tar_says "${m%: Cannot *}"; says+=("you may not read $err"); } ;;
+          *": Cannot "*": Permission denied"*) denied=1; _owl_tar_says "${m%: Cannot *}"
+            if (( me == EUID )); then says+=("you may not read $err")
+            elif (( me )); then hidden=1                                    # somebody else than root may not see it either
+            elif [[ $m == *": Cannot stat: "* ]]; then                      # is it there at all? Only root will see, unless tar found it in a folder by itself
+              for l in "${names[@]}"; do l=${l//[\"\']/}; [[ ${l%"${l##*[!/]}"} == "${err%"${err##*[!/]}"}" ]] && hidden=1; done
+              l=.; [[ $err == */* ]] && l=${err%/*}/; [[ -r $l ]] || hidden=1
+            fi ;;
           *) _owl_tar_says "$m"; bad=1 says+=("tar reports: $err") ;;
         esac ;;
     esac
@@ -6474,13 +6481,13 @@ _owl_tar_out() { # file : tar writes all of it anew. Fails when it can't
   if [[ -b $p ]]; then w=($(lsblk -dno SIZE,MODEL -- "$p" 2>/dev/null)); warn+=("writes over the disk $p (${w[*]:-size unknown})")
   elif [[ -c $p || -p $p ]]; then :
   elif [[ -e $p ]]; then _owl_may w "$p" || { _owl_fails "you may not change $p, so tar will stop"; return 1; }; over+=("$p")
-  elif [[ ! -d $d ]]; then _owl_fails "there is no folder $d, so tar will stop"; return 1
+  elif [[ ! -d $d ]]; then (( me != EUID )) && _owl_hidden "$d" && return 1; _owl_fails "there is no folder $d, so tar will stop"; return 1
   elif ! _owl_may wx "$d"; then _owl_fails "you may not put a file in $d, so tar will stop"; return 1
   else make+=("$p"); fi
 }
 
 _owl_tar_read() { # -t only reads. Whether it ends with an error matters only when more comes after it
-  local nm ty lk mt md ow says ended sum bad fatal up denied from= q u=()
+  local nm ty lk mt md ow says ended sum bad fatal up denied hidden from= q u=()
   args=("$f") last=unknown; [[ $sep == @('&&'|'||') ]] || return
   if [[ $f == - || -e $f && ! -f $f && ! -d $f ]]; then last=maybe; return; fi
   for q in "${pass[@]}"; do [[ $q == --directory=* ]] && last=maybe || u+=("$q"); done; [[ $last == maybe ]] && return
@@ -6491,7 +6498,7 @@ _owl_tar_read() { # -t only reads. Whether it ends with an error matters only wh
 # ---- Packing: asks tar what it would pack, with /dev/null as the archive, where it reads no files and writes nothing ------
 
 _owl_tar_pack() {
-  local nm ty lk mt md ow says ended sum bad fatal up denied from= j p q c there=1 to=$f mark left= head
+  local nm ty lk mt md ow says ended sum bad fatal up denied hidden from= j p q c there=1 to=$f mark left= head
   args=("$f"); [[ $f == - ]] && args=()
   if [[ $job == c ]]; then
     [[ $named ]] || { _owl_fails "tar refuses to make an archive of nothing"; job=none; return; }
@@ -6504,7 +6511,8 @@ _owl_tar_pack() {
     [[ $verify && $prog ]] && { why="-W with -a is not covered yet"; return; }
     if [[ $f == - ]]; then
       for (( j = 0; j < ${#redir[@]}; j += 2 )); do [[ ${redir[j]} == '>'* ]] && to=${redir[j+1]}; done
-      if [[ $to == - && $sep != '|'* ]]; then _owl_fails "tar does not write an archive to the screen; it needs -f and a name"; return; fi
+      if [[ $to == - && $sep != '|'* && ! $hup ]]; then    # nohup puts it in a file
+        _owl_fails "tar does not write an archive to the screen; it needs -f and a name"; return; fi
       [[ $to != - ]] && _owl_expand "$to" && to=${reply[0]}; why=
     fi
   else
@@ -6522,6 +6530,7 @@ _owl_tar_pack() {
     [[ $named ]] || pass+=(--files-from=/dev/null); _owl_tar_lines -cvv --full-time --quoting-style=c --file=/dev/null --force-local ${incr:+-G} "${pass[@]}"
     if [[ $ended == usage ]]; then _owl_fails "tar stops with an error: ${says[0]#tar reports: }"; job=none; return; fi
     [[ $verify && $ended != ok ]] && { why="-W is not covered yet when something goes wrong: ${says[0]}"; return; }
+    [[ $prog && $fatal ]] && { why="tar will stop halfway, and may have made $f by then or not: ${says[0]}"; return; }    # the program that packs opens it, at its own pace
     [[ $named && $fatal && $job != c ]] && { why="tar will stop halfway: ${says[0]}"; return; }
   fi
   [[ $named ]] || { nm=() says=() fatal= ended=ok; }
@@ -6544,13 +6553,19 @@ _owl_tar_pack() {
   fi
   note+=("${says[@]:0:2}")
   [[ $left ]] && note+=("$left has no effect after the last name, and tar reports an error")
-  case $ended in fail) last=fail; [[ $denied && ! $says ]] && (( me != EUID )) && last=unknown ;; part) last=unknown ;; esac; [[ $left ]] && last=fail
+  case $ended in fail) last=fail; [[ $denied && ! $says ]] && (( me != EUID )) && last=unknown && [[ $hidden ]] && last=maybe ;; part) last=unknown ;; esac; [[ $left ]] && last=fail
   if [[ $prog && $ask ]] && ! type -P -- "${prog%% *}" >/dev/null; then why="${prog%% *} is not installed, so tar will stop"; return; fi
   if [[ $prog && ! $fatal ]] && ! type -P -- "${prog%% *}" >/dev/null; then
     note+=("${prog%% *} is not installed, so tar will stop"); last=fail; [[ $remove ]] && why="--remove-files without ${prog%% *} is not covered yet"; return
   fi
   c=$named; if [[ ! $c || $c == . ]]; then c=; else c=${c%/}/; fi
   mark=.; [[ $to == */* ]] && mark=${to%/*}/
+  if (( me && me != EUID )); then                                           # tar looked with your eyes, and somebody else may not get that far
+    for p in "${names[@]}"; do for q in "${homes[@]:-.}"; do
+      [[ $p == /* ]] && q=; q=${q:+${q%/}/}$p; while [[ $q == ?*/ ]]; do q=${q%/}; done; [[ -e $q || -L $q ]] || continue
+      q=${q%/*}; q=${q:-/}; _owl_may x "$q" || { why=${why:-you may not look inside $q}; return; }
+    done; done
+  fi
   for (( j = 0; j < ${#nm[@]}; j++ )); do
     p=${nm[j]}; [[ $p == /* ]] || p=$c$p
     case ${ty[j]} in
@@ -6564,13 +6579,18 @@ _owl_tar_pack() {
           [[ $back ]] && { why="$to is also among the files it packs"; return; }; [[ $prog && $last != fail ]] && last=maybe
         fi ;;
       l) [[ $back && $(realpath -ms -- "$p") == "$(realpath -ms -- "$to")" ]] && { why="$to is also among the files it packs"; return; } ;;
-      d) [[ $prog || $index ]] && [[ $last != fail && $to != - && $p -ef $mark ]] && last=maybe ;;     # it may see its own archive grow, and call that an error
+      d) if (( me && me != EUID )); then for q in "${homes[@]:-.}"; do
+          [[ ${nm[j]} == /* ]] && q= || q=${q%/}/; [[ -d $q${nm[j]} ]] && ! _owl_may rx "$q${nm[j]}" || continue
+          [[ $why ]] && return; q+=${nm[j]}; [[ $remove || $job != c && ! $there == 1 ]] && { why="you may not look inside ${q%/}"; return; }
+          [[ $last == fail ]] || last=maybe
+        done; fi
+        [[ $prog || $index ]] && [[ $last != fail && $to != - && $p -ef $mark ]] && last=maybe ;;     # it may see its own archive grow, and call that an error
     esac
   done
   [[ ( $index || $verify ) && $last != fail ]] && last=maybe                # -W compares afterwards, and may find a difference
   [[ $index && $says && ! -e $index ]] && { why="tar makes its list of names $index before it looks for the others"; return; }
   [[ $remove ]] && { _owl_tar_remove; [[ $why ]] && return; }
-  [[ $ask && ( ${#nm[@]} -gt 0 || $says && ! $fatal ) ]] && note=("${note[@]:0:n[6]}" "it will ask about each file first" "${note[@]:n[6]}")
+  [[ $ask && ( ${#nm[@]} -gt 0 || $says$denied && ! $fatal ) ]] && note=("${note[@]:0:n[6]}" "it will ask about each file first" "${note[@]:n[6]}")
 }
 _owl_tar_order() { # -r and -u read all options before the first name, and -c takes each one only for the names after it
   local p first=() rest=() tail=()
@@ -6617,7 +6637,9 @@ _owl_tar_aside() { # file : it gets another name before a new one takes its plac
 }
 _owl_tar_remove() { # --remove-files : what it packed goes away, and folders too when nothing is left in them
   local -A taken=() stay=(); local j p q x folders=() files=() left= real=()
+  [[ $denied ]] && (( me != EUID )) && { why="you may not read all that tar would delete"; return; }
   [[ $many ]] && { why="--remove-files from more than one folder is not covered yet"; return; }
+  [[ $incr ]] && for p in "${names[@]}"; do [[ $p == /* ]] || p=$c$p; [[ -d $p && ! -L $p ]] && { why="-g and --remove-files with a folder are not covered yet"; return; }; done    # with -V and --wildcards, tar does not even list it
   [[ $deref || $fatal || $ask || $ended == part && $prog ]] && { why="--remove-files is not covered yet here"; return; }
   [[ $ended == part ]] && more=1
   for (( j = 0; j < ${#nm[@]}; j++ )); do
@@ -6634,7 +6656,7 @@ _owl_tar_remove() { # --remove-files : what it packed goes away, and folders too
     if [[ ${ty[j]} == d ]]; then folders+=("$p") kind[$p]=d; else files+=("$p"); fi
   done
   if (( ${#folders[@]} )); then
-    [[ $incr ]] && { why="-g and --remove-files with a folder are not covered yet"; return; }
+    [[ $incr ]] && { why="-g and --remove-files with a folder are not covered yet"; return; }    # from a list of names
     for p in "${folders[@]}"; do
       _owl_listed "$p" || return
       [[ $p -ef $mark ]] || continue
@@ -6657,7 +6679,7 @@ _owl_tar_remove() { # --remove-files : what it packed goes away, and folders too
   _owl_once "${files[@]}" && del+=("${reply[@]}"); args+=("${files[@]}")
 }
 _owl_tar_change() { # -A and --delete
-  local nm ty lk mt md ow says ended sum bad fatal up denied from= there p good=0 u=()
+  local nm ty lk mt md ow says ended sum bad fatal up denied hidden from= there p good=0 u=()
   args=("$f")
   [[ $moves != 0 || $picky || $label ]] && { why="${picky:-$([[ $label ]] && echo -V || echo -C)} with$jobs is not covered yet"; return; }
   if [[ $f == - ]]; then
@@ -6697,7 +6719,7 @@ _owl_tar_change() { # -A and --delete
 # ---- Unpacking: asks tar for the list, and follows in order what it would do with each name ------------------------------
 
 _owl_tar_unpack() {
-  local nm ty lk mt md ow says ended sum bad fatal up denied from= c real= root_=$root j q P T left= saw= mask umask_= shut=() u=() b d was= list=()
+  local nm ty lk mt md ow says ended sum bad fatal up denied hidden from= c real= root_=$root j q P T left= saw= mask umask_= shut=() u=() b d was= list=()
   local -A at=() new=() gone=() had=() fresh=() kids=() when=() masks=() wrote=()
   (( me )) || root_=1; needs=folder args=("$f")
   [[ $out && $out != 1 ]] && { why=$out; return; }
@@ -6722,7 +6744,7 @@ _owl_tar_unpack() {
   [[ $bad ]] && { why="${f/#-/the archive} may be damaged: ${says[0]#tar reports: }"; return; }
   note+=("${says[@]:0:2}"); case $ended in fail) last=fail ;; part) more=1 last=unknown ;; esac
   if [[ $out ]] || (( ! ${#nm[@]} )); then { [[ -d $dir ]] && _owl_may x "$dir" || [[ $last == fail ]]; } || last=maybe; return; fi    # only some tars then look for the folder
-  [[ -d $dir ]] || { _owl_fails "there is no folder $dir, so tar will stop"; return; }
+  [[ -d $dir ]] || { (( me != EUID )) && _owl_hidden "$dir" && return; _owl_fails "there is no folder $dir, so tar will stop"; return; }
   [[ -x $dir ]] && _owl_may x "$dir" || { why="you may not look inside $dir"; return; }
   if [[ $dir == . ]]; then c=; else c=${dir%/}/; fi
   at=([/]=$c [//]=/); [[ $root_ && $perm != 0 ]] || { _owl_umask || return; umask_=$mask; }
@@ -6820,7 +6842,8 @@ _owl_tar_put() { # name type : one name from the list. j is its number
   if [[ ! $n ]]; then                                                       # the folder it unpacks into
     if [[ $unlink ]]; then why="$clears ${c:-this folder}"
     elif [[ $old == @(keep-newer|unlink) ]]; then last=maybe                # not every tar calls this an error
-    elif [[ $old != @(keep|skip|unlink) && ! $nodirs ]]; then masks[${c:-.}]=$j; fi
+      [[ $old == unlink && ! $nodirs ]] && masks[${c:-.}]=$j
+    elif [[ $old != @(keep|skip|unlink) ]]; then _owl_tar_mask "${c:-.}"; fi
     return
   fi
   [[ $n == */* ]] && d=${n%/*} && d=${d:-/}
@@ -6838,6 +6861,7 @@ _owl_tar_put() { # name type : one name from the list. j is its number
       if [[ ! $unlink ]]; then _owl_tar_bare "$q" || { _owl_tar_fail "$q is not empty, so tar cannot delete it first and reports an error"; return; }
       else [[ ${fresh[/$q/]} ]] || _owl_tar_empty "$q" || return; fi
       for m in "${!new[@]}"; do [[ $m == "$q"/* ]] && new[$m]=; done; unset -v 'kids[/$q/]'
+      [[ $t == d && ! ${new[$q]} ]] && masks[$q]=$j                         # an empty one comes back with the permissions from the archive
     fi
     _owl_tar_gone "$q"; T=
   elif [[ $T == [lf] && $old == keep-newer ]]; then
@@ -6848,7 +6872,7 @@ _owl_tar_put() { # name type : one name from the list. j is its number
     case $T in
       '') _owl_tar_make "$q" d ;;
       d) if [[ $old == keep-newer ]]; then _owl_tar_bare "$q" || last=maybe       # tar 1.35 calls this an error
-        elif [[ $old != @(keep|skip) && ! ${fresh[/$q/]} && ! $nodirs ]]; then masks[$q]=$j; fi ;;
+        elif [[ $old != @(keep|skip) && ! ${fresh[/$q/]} ]]; then _owl_tar_mask "$q"; [[ $why ]] && return; fi ;;
       *) [[ $old == @(keep|skip) || $T == l && $keep && -d $q ]] && return
         if [[ $T == l && -d $q && ! ${new[$q]} ]]; then
           [[ $deref ]] && { why="-h with the link $q in the way is not covered yet"; return; }
@@ -6894,8 +6918,14 @@ _owl_tar_put() { # name type : one name from the list. j is its number
   if [[ $t == l ]]; then _owl_tar_make "$q" l; else _owl_tar_make "$q" f; fi
   if [[ $touch && $t != l ]]; then when[$q]=9; else when[$q]=${mt[j]}; fi
 }
+_owl_tar_mask() { # folder : it was there already, and tar sets its permissions anew
+  [[ $nodirs ]] || { masks[$1]=$j; return; }
+  [[ $perm == 1 || $root_ && $perm != 0 ]] && return
+  local m=$(( 8#$(stat -L -c %a -- "$1") ))
+  (( m & (07000 | umask_) )) && why="not every tar leaves the permissions of ${1%/} alone with --no-overwrite-dir"
+}
 _owl_tar_folders() { # it also sets the permissions of folders that were there already, and as root their owner
-  local q i=0 m o got own want full= owned= k=("${!masks[@]}") hit=() b=() who=() foreign= id _; local -A us=() gs=()
+  local q d groups= i=0 m o got own want full= owned= k=("${!masks[@]}") hit=() b=() who=() foreign= id _; local -A us=() gs=()
   if [[ $root_ && $owner != 0 ]] && ! _owl_tar_has --numeric-owner; then   # the archive names people. Where one isn't known here, tar takes the number
     while IFS=: read -r o _ id _; do us[/$o]=$id; done </etc/passwd; while IFS=: read -r o _ id _; do gs[/$o]=$id; done </etc/group
     for q in "${k[@]}"; do
@@ -6918,9 +6948,12 @@ _owl_tar_folders() { # it also sets the permissions of folders that were there a
     if [[ $full ]]; then
       [[ ${m:2:1} == [sS] ]] && (( want |= 2048 )); [[ ${m:5:1} == [sS] ]] && (( want |= 1024 )); [[ ${m:8:1} == [tT] ]] && (( want |= 512 ))
     else (( want = want & ~umask_ | 8#$got & ~511 )); fi
-    o=; [[ $root_ && $owner != 0 && $own != "${ow[masks[$q]]}" ]] && o=1 owned=1
-    (( want != 8#$got )) || [[ $o ]] && hit+=("${q%/}")
-    [[ $root_ ]] || _owl_owns "$q" || foreign=$q
+    o=; if [[ $old == unlink && $q != "${c:-.}" && ! ( $root_ && $owner != 0 ) ]]; then     # tar made it anew, so it belongs to whoever runs tar
+      d=.; [[ ${q%/} == */* ]] && d=${q%/*}/; m=0; (( me )) && { [[ $groups ]] || _owl_groups; m=${groups# }; m=${m%% *}; }; [[ -g $d ]] && m=$(stat -L -c %g -- "$d")
+      [[ $own != "$me/$m" ]] && o=1 owned=1; own=
+    elif [[ $root_ && $owner != 0 && $own != "${ow[masks[$q]]}" ]]; then o=1 owned=1; fi
+    (( want != 8#$got )) || [[ $o ]] && { hit+=("${q%/}"); [[ $old == unlink && $q == "${c:-.}" ]] && { why="not every tar sets the permissions of ${c:-this folder} with -U"; return; }; }
+    [[ $root_ || ! $own ]] || _owl_owns "$q" || foreign=$q
   done < <(stat -L -c '%a %u/%g' -- "${k[@]}" 2>/dev/null)
   if [[ $foreign ]]; then _owl_fails "${foreign%/} belongs to someone else, so tar reports an error when it sets its date"
   elif (( ${#hit[@]} )); then

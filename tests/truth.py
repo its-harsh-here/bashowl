@@ -1493,6 +1493,8 @@ KNOWN = {
     'tar': [
         'tar xwf more.tar --strip-components=9 src',  # nothing is left of any name, so it doesn't ask
         'tar cwf new.tar -C nodir notes.txt || cp a.log new.txt',
+        *['sudo tar xUf dot.tar --no-same-owner ./-dir/in'] * bool(OURS),  # it belongs to root then
+        'nohup tar c a.log',  # no screen there, so tar writes it
         'tar chf lost --backup a.log',
         'tar chf link.txt --backup a.log',
         'tar Af t.tar more.tar -S -H ustar || cp a.log new.txt',
@@ -2037,6 +2039,8 @@ KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
         'tar xf t.tar > a.log',
         'tar xf t.tar -C src main.c -C ../docs notes.txt',
         'tar cf new.tar closed -C src main.c && cp a.log new.txt',  # which of the names it can't read isn't followed
+        'tar czf new.tgz -C nodir a.log',
+        'tar cf new.tar -V x -g snap --remove-files --wildcards a.log docs/img',  # with all of these, tar lists no folders, and deletes them all the same
         'tar cf new.tar new.txt --index-file=new.txt',  # that is there by the time it is packed
         'tar Af t.tar more.tar --index-file=more.tar',
         'tar cf src/new.tar -H posix --remove-files src notes.txt b.log draft.txt',  # src stays, and then tar forgets some of the others
@@ -2048,6 +2052,7 @@ KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
         'tar cf link.txt --backup link.txt a.log',
         'tar cf link.txt --backup --remove-files ./link.txt a.log',
         'tar xf t.tar --one-top-level=top --strip-components=1 --recursive-unlink --exclude=notes.txt --exclude=a.log',  # Ubuntu's and Fedora's tar can't empty top then
+        'tar xf t.tar --one-top-level=top -C other --occurrence src/',  # unpacks only the first file from src
         'tar xOf t.tar --one-top-level=top',  # Ubuntu's and Fedora's tar still make the folder
         'tar -i --delete -f t.tar src',  # tar 1.35 then stops with an error
         'tar xf more.tar -U -C empty --index-file=empty/a.log',  # unpacking deletes the list again
@@ -2235,9 +2240,19 @@ KNOWN_CLOSED = {  # And these in a folder where nobody may look inside src: what
     'rm': ['rm -d src', 'sudo rm -d src', 'sudo rm -di a.log src'],
     'rmdir': ['rmdir src', 'sudo rmdir src'],
     'install': ['sudo install --backup=numbered a.log src'],
+    'tar': [*['sudo -u other tar cf /tmp/new.tar src && cp a.log new.txt'] * (not A.root), 'sudo tar cf new.tar src/* && cp a.log new.txt', 'sudo tar cf new.tar a.log src/nofile || cp a.log new.txt', 'sudo tar cf new.tar --remove-files src a.log', 'sudo tar xf t.tar -C src/..', 'sudo tar xf t.tar -C src/inc', 'sudo tar cf src/inc/new.tar a.log'],
     'find': ['sudo find -name "*.log" -delete && cp b.log new.txt', 'find src -type d -delete', 'sudo find src docs -type d -delete'],
 }
+KNOWN_SETGID = {  # And these in a folder where docs has the setgid bit
+    'tar': ['tar xf t.tar --no-overwrite-dir docs', 'tar xf dot.tar --no-overwrite-dir'],  # Debian's tar takes the bit off, Ubuntu's and Fedora's don't
+}
+KNOWN_OPEN = {'tar': ['sudo tar xf t.tar --no-same-permissions --no-overwrite-dir docs'] if OURS else []}  # The same where everybody may write into docs. sudo sets a umask that forbids that
+KNOWN_THEIRS = {  # And these in a folder where you may look inside docs, and nobody else
+    'tar': ['sudo -u other tar cf /tmp/new.tar docs/img docs && cp a.log new.txt', 'sudo -u other tar cf /tmp/new.tar --no-recursion docs && cp a.log new.txt', 'sudo -u other tar rf /tmp/new.tar --no-recursion docs && cp a.log new.txt', 'sudo -u other tar rf /tmp/new.tar --newer-mtime=2030-01-01 docs/img a.log || cp a.log new.txt'] if OURS else [],
+}
+KNOWN_EMPTY = {'tar': ['tar xUf dot.tar', 'tar Ufx dot.tar ./-dir/in']}  # And these where -dir/in, with nothing in it, is closed to others. tar deletes it and makes it anew
 KNOWN_OPENED = {  # But this opens it, and this is refused
+    'tar': ['sudo tar cf new.tar src/*', 'sudo tar cf new.tar src a.log && cp a.log new.txt', 'sudo tar cf new.tar src/* nofile || cp a.log new.txt', 'sudo tar cwf new.tar src/.'] if OURS else [],
     'chmod': ['chmod -R 700 src', 'chmod -R g=u src || cp a.log new.txt'],
     'chown': [f'chown -R {USER} src || cp a.log new.txt'],
 }
@@ -2554,7 +2569,7 @@ def one(job):
         good = dele == gone and made == fresh and diff <= chg and chg <= diff | written
         folders = sum(a[x][0] == e[x][0] == 'd' and a[x][2:5] != e[x][2:5] for x in a if x in e) + (not same)
         said = re.search(r'sets new permissions (?:or owners )?on (\d+)', out)
-        if good and not re.search('-unlink|-U|[a-zA-Z]U|--keep-newer', c) and folders != int(said[1] if said else 0):
+        if good and not re.search('--recursive-unlink|--keep-newer', c) and folders != int(said[1] if said else 0):
             return k, 'wrong', a != b, c, f'the permissions of {folders} folders changed, the preview says otherwise: {out}'
     elif '\nmore\n' in '\n' + out and BEHIND.match(c) and len(dele) + len(made) + len(chg) < 5000:  # "at least"
         good = dele <= gone and made <= fresh and chg <= diff
@@ -2577,7 +2592,7 @@ def in_time(job):  # a command that never ends must not stop the whole run witho
 
 
 with concurrent.futures.ThreadPoolExecutor(min(8, (os.cpu_count() or 2) * 2)) as pool:
-    jobs = [] if A.made_up else [*known(KNOWN, 'right'), *known(KNOWN_REMOVALS, 'right'), *known(KNOWN_STRAY, 'declined' if VERSION == '9.1' else 'right'), *known(KNOWN_MIXED, 'declined' if VERSION in ('9.3', '9.4') else 'right'), *known(KNOWN_LOCKED, 'right', 'notes.txt'), *known(KNOWN_DECLINED, 'declined'), *known(KNOWN_SHUT, 'declined', 'build'), *known(KNOWN_SHUT_COPY, 'right', 'build'), *known(KNOWN_SHUT_DOCS, 'declined', 'docs'), *known(KNOWN_KEPT_DOCS, 'right', 'docs'), *known(KNOWN_SETUID, 'right', 'a.log', 0o6755), *known(KNOWN_CLOSED, 'declined', 'src', 0), *known(KNOWN_OPENED, 'right', 'src', 0)]
+    jobs = [] if A.made_up else [*known(KNOWN, 'right'), *known(KNOWN_REMOVALS, 'right'), *known(KNOWN_STRAY, 'declined' if VERSION == '9.1' else 'right'), *known(KNOWN_MIXED, 'declined' if VERSION in ('9.3', '9.4') else 'right'), *known(KNOWN_LOCKED, 'right', 'notes.txt'), *known(KNOWN_DECLINED, 'declined'), *known(KNOWN_SHUT, 'declined', 'build'), *known(KNOWN_SHUT_COPY, 'right', 'build'), *known(KNOWN_SHUT_DOCS, 'declined', 'docs'), *known(KNOWN_KEPT_DOCS, 'right', 'docs'), *known(KNOWN_SETUID, 'right', 'a.log', 0o6755), *known(KNOWN_CLOSED, 'declined', 'src', 0), *known(KNOWN_EMPTY, 'right', '-dir/in', 0o700), *known(KNOWN_THEIRS, 'declined', 'docs', 0o700), *known(KNOWN_SETGID, 'declined', 'docs', 0o2755), *known(KNOWN_OPEN, 'declined', 'docs', 0o777), *known(KNOWN_OPENED, 'right', 'src', 0)]
     if OURS and not A.made_up:
         jobs += [*known(KNOWN_BEHIND, 'right'), *known(KNOWN_BEHIND_DECLINED, 'declined'), *known(KNOWN_OTHERS, 'right', '.', 0o777), *known(KNOWN_OTHERS_DECLINED, 'declined', '.', 0o777), *known(KNOWN_UNSEEN, 'right', 'src', 0), *known(KNOWN_UNSEEN_DECLINED, 'declined', 'src', 0), *known(KNOWN_SHARED, 'right', 'b.log', 0o666), *known(KNOWN_SHARED_FOLDER, 'right', 'src', 0o777)]
     done = list(pool.map(in_time, jobs + [j for j in [prepare(t) for t in range(A.count)] if A.match in j[1]]))

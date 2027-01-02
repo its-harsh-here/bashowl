@@ -198,3 +198,7 @@ One line for each choice, newest last.
 - Behind `sudo` nobody can ask that for root. So where a file or a folder on the way to it may belong to somebody the container doesn't know, there is no preview.
 - In such a container, root gets into every folder whose owner and group the container knows, whatever its permissions say. Linux keeps root out of the others.
 - Where root lacks one of its usual rights, as in a container started with `--cap-drop`, commands that touch files of others, and `chown`, get no preview.
+- Behind sudo and the like, `tar` with a name in a folder you may not look into can find nothing there, as with `src/*`, which your shell then passes on as it stands. So what comes after a `&&` or `||` gets no preview, and neither does `--remove-files`.
+- `tar x --no-overwrite-dir` gets no preview for a folder with a setgid or sticky bit, or one that is open to more people than your umask allows: Debian's tar takes that off, Ubuntu's and Fedora's don't.
+- When `tar` packs with gzip or the like and stops halfway, as with `-C nofolder`, it may have made the archive by then or not. So there is no preview.
+- `tar -U` with a `./` in the archive gets no preview where the folder you are in would get other permissions: Debian's tar sets them, Ubuntu's and Fedora's don't.
