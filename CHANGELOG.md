@@ -66,6 +66,8 @@ Settings and explain:
 
 Wrong previews that are fixed:
 
+- `cp --parents build/*.o docs` showed all files as copied when `build` is read-only. `cp` makes the new folder read-only too after the first
+  file, so the others can't go in. The preview now says so.
 - `chmod 644 a.log` said that it changes a.log, also when the file has these permissions already. It now shows nothing then.
 - `chmod 777` came with a warning, but `chmod a+w` and `chmod 666` let everybody change a file too. Now they all do.
 - `chmod 600 a.log; echo hi >> b.log` said "changes the end of 2 files". Each kind of change now has its own row.

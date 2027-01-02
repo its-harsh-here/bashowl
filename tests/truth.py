@@ -686,6 +686,9 @@ def one_cmd():
             often = ['-s', '-s', '-s', '-f', '-f', '-i', '-v', '-n', '-r', '-sr', '--symbolic', '--force', '--relative']
             rare = keep + into + ['-L', '-P', '-d', '-F', '--logical', '--physical', '--no-dereference', '--directory']
         words = names([1, 1, 1, 2])
+        if k == 'cp' and R.random() < 0.06:  # several things from one folder, which may be read-only
+            words = R.choice([['build/*'], ['src/*.?'], ['**/*.o'], ['build/out.o', 'build/tmp/t1', 'build/main.o'], ['src/main.c', 'src/inc/a.h', 'src/util.c']])
+            return k, 'cp ' + mix(['--parents'] + options(['-l', '-p', '-r', '-v', '-a', '--no-preserve=mode']), words + [R.choice(['docs', 'other', 'src', 'empty/'])])
         if R.random() < 0.06:  # what is in a folder, instead of the folder
             words = [R.choice(['src/.', 'docs/.', './src/.', 'link/.', '.', 'src/inc/..'])]
         usual = R.random() < 0.5
@@ -2115,6 +2118,20 @@ KNOWN_SHUT = {  # And these in a folder where build is read-only
         'tar xf dot.tar --recursive-unlink ./build/tmp',
     ],
 }
+KNOWN_SHUT_COPY = {  # Also with build read-only. cp --parents makes the copy of build read-only too, as soon as the first file is in it
+    'cp': [
+        'cp --parents build/main.o build/out.o docs || cp a.log new.txt',
+        'cp -l --path build/*.o docs',
+        'cp -rp --parents build/a.log build/tmp nofile docs',
+        'cp --parents build/nofile build/a.log docs || cp a.log new.txt',
+        'cp --parents build/nodir/x build/a.log src/a.log build/out.o build/main.o docs',  # the first one stops too early for that
+        'cp --parents --no-preserve=mode build/main.o build/out.o docs || cp a.log new.txt',
+        'cp --parents $PWD/build/main.o $PWD/build/out.o docs || cp a.log new.txt',
+        'cp --parents build/main.o docs && cp a.log new.txt',
+    ],
+}
+KNOWN_KEPT_DOCS = {'cp': ['cp -a --parents docs/img docs/notes.txt other && cp a.log new.txt']}  # here cp makes no folder on the way, so it leaves other/docs alone
+KNOWN_SHUT_DOCS = {'cp': ['cp -p --parents docs/img/logo.png docs/notes.txt other']}  # other/docs is there, and -p makes it read-only like docs
 KNOWN_BEHIND = {
     'mktemp': ["su -c 'mktemp new.XXXX --tmpdir -p src -t'", "su -c 'mktemp -p docs new.XXXX'"],  # Behind sudo and the like, or in another shell. Each is filed under the command it runs
     'rm': [
@@ -2556,7 +2573,7 @@ def in_time(job):  # a command that never ends must not stop the whole run witho
 
 
 with concurrent.futures.ThreadPoolExecutor(min(8, (os.cpu_count() or 2) * 2)) as pool:
-    jobs = [] if A.made_up else [*known(KNOWN, 'right'), *known(KNOWN_REMOVALS, 'right'), *known(KNOWN_STRAY, 'declined' if VERSION == '9.1' else 'right'), *known(KNOWN_MIXED, 'declined' if VERSION in ('9.3', '9.4') else 'right'), *known(KNOWN_LOCKED, 'right', 'notes.txt'), *known(KNOWN_DECLINED, 'declined'), *known(KNOWN_SHUT, 'declined', 'build'), *known(KNOWN_SETUID, 'right', 'a.log', 0o6755), *known(KNOWN_CLOSED, 'declined', 'src', 0), *known(KNOWN_OPENED, 'right', 'src', 0)]
+    jobs = [] if A.made_up else [*known(KNOWN, 'right'), *known(KNOWN_REMOVALS, 'right'), *known(KNOWN_STRAY, 'declined' if VERSION == '9.1' else 'right'), *known(KNOWN_MIXED, 'declined' if VERSION in ('9.3', '9.4') else 'right'), *known(KNOWN_LOCKED, 'right', 'notes.txt'), *known(KNOWN_DECLINED, 'declined'), *known(KNOWN_SHUT, 'declined', 'build'), *known(KNOWN_SHUT_COPY, 'right', 'build'), *known(KNOWN_SHUT_DOCS, 'declined', 'docs'), *known(KNOWN_KEPT_DOCS, 'right', 'docs'), *known(KNOWN_SETUID, 'right', 'a.log', 0o6755), *known(KNOWN_CLOSED, 'declined', 'src', 0), *known(KNOWN_OPENED, 'right', 'src', 0)]
     if OURS and not A.made_up:
         jobs += [*known(KNOWN_BEHIND, 'right'), *known(KNOWN_BEHIND_DECLINED, 'declined'), *known(KNOWN_OTHERS, 'right', '.', 0o777), *known(KNOWN_OTHERS_DECLINED, 'declined', '.', 0o777), *known(KNOWN_UNSEEN, 'right', 'src', 0), *known(KNOWN_UNSEEN_DECLINED, 'declined', 'src', 0), *known(KNOWN_SHARED, 'right', 'b.log', 0o666), *known(KNOWN_SHARED_FOLDER, 'right', 'src', 0o777)]
     done = list(pool.map(in_time, jobs + [j for j in [prepare(t) for t in range(A.count)] if A.match in j[1]]))

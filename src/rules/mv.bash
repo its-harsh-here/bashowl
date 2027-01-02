@@ -61,7 +61,7 @@ _owl_place() { # mv|cp|install : reads the options in flags, and works out where
   local verb=$1 n=${#args[@]} s bare t f v w i dest base dir into= src keys=() real_src=() at=0 k here odd= asks= left= intree= bk
   local exact= rec= deref= never= links= force= mode= dates= inter= keep= newer= bak= end= hollow= tidy= anew= hard= sym= parents= strip= alone= follow= exch= nocopy= stay_on= release= tdir=()
   local unasked=; [[ $verb == cp ]] && unasked=' without -r'
-  local -A seen=() copied=() gone=() above=() landed=() built=() highest=() device=()
+  local way= from= fresh=0; local -A seen=() copied=() gone=() above=() landed=() built=() highest=() device=() shut=()
   for f in "${flags[@]}"; do
     v=${f#*=}
     case $f in
@@ -141,11 +141,16 @@ _owl_place() { # mv|cp|install : reads the options in flags, and works out where
   fi
   for s in "${src[@]}"; do
     k=${real_src[at++]} base=
+    [[ $way ]] && _owl_shuts; way=
     if [[ $parents && $s == */* ]]; then                                   # cp makes these folders first, whatever comes of the file
       [[ /$s/ == */../* ]] && { why="--parents with .. is not covered yet"; return; }
       _owl_tidy "$s"; f=${s%"${s##*[!/]}"}; [[ $f == */* ]] && f=${f%/*} || f=
+      w=$f fresh=${#make[@]}
       while [[ $f && ! -d $f ]]; do [[ $f == */* ]] && f=${f%/*} || f=; done      # as far as they are there
-      _owl_tidy "$f"; _owl_folders "${dest%/}${tidy:+/$tidy}" || { [[ $why ]] && return; continue; }
+      _owl_tidy "$f"; v=${dest%/}${tidy:+/$tidy}
+      _owl_shut "$v" || { [[ $why ]] && return; continue; }
+      _owl_folders "$v" || { [[ $why ]] && return; continue; }
+      [[ $f == "$w" ]] && way=$tidy from=; [[ $way && $s == /* ]] && from=/
     fi
     if [[ ! -e $s && ! -L $s ]]; then
       f=$k; while [[ $f == */* ]]; do [[ ${landed[$f]} ]] && { why="$s may be there by then"; return; }; f=${f%/*}; done
@@ -183,6 +188,7 @@ _owl_place() { # mv|cp|install : reads the options in flags, and works out where
       else [[ $inter && ( $verb == mv || ! $dir ) ]] && asks=1; _owl_fails "two sources share the name ${t##*/}, so $verb will refuse the second"; fi
       continue
     fi
+    [[ ! $parents ]] || _owl_shut "$t" || { [[ $why ]] && return; continue; }
     if [[ $verb == mv ]]; then _owl_shift "$s" "$t"; else _owl_put "$s" "$t"; fi || { [[ $why ]] && return; continue; }
     seen[$t]=$s
     [[ $k ]] && landed[${real_src[-1]}/$base]=$t
@@ -194,6 +200,28 @@ _owl_place() { # mv|cp|install : reads the options in flags, and works out where
   (( left > 1 )) && note+=("$(( left - 1 )) more files stay as they are")
   [[ $asks ]] && note+=("it will ask before overwriting")
   [[ $mode$dates ]] && keeps=1; return 0
+}
+_owl_shuts() { # once a file is there, cp --parents gives the folders on its way (way, seen from the folder "from") the permissions of the originals
+  local p= q f rest=$way/ m now bare=; local -A new=()
+  (( me && ${#src[@]} > 1 )) || return 0
+  for q in "${make[@]:fresh}"; do [[ ${built[$q]} ]] && new[$q]=1; done; (( ${#new[@]} )) || return 0   # all there already: cp leaves them alone
+  for f in "${flags[@]}"; do [[ $f == --no-preserve=* && ,${f#*=} == *,@(m|a)* ]] && bare=1; done
+  while [[ $rest ]]; do
+    p+=${p:+/}${rest%%/*} rest=${rest#*/} q=${dest%/}/$p
+    [[ ${new[$q]} || $mode ]] || continue                                  # with -p, one new folder is enough to change all of them
+    m=$(( 8#$(stat -L -c %a -- "$from$p") )); [[ $bare && ! $mode ]] && m=$(( 0777 ))
+    now=$m; [[ $mode ]] || now=$(( m & ~8#$(umask) ))
+    if [[ ${built[$q]} ]]; then (( (now & 0300) == 0300 )) || { shut[$q]=$from$p; (( (m & 0300) == 0300 )) && shut[$q]='?'; }
+    else now=$(( 8#$(stat -L -c %a -- "$q") )); (( (now ^ m) & 0300 )) && shut[$q]='?'; fi
+  done
+}
+_owl_shut() { # path : can cp --parents still make it?
+  local p=$1
+  while [[ $p == */* ]]; do
+    p=${p%/*}; [[ ${shut[$p]} ]] || continue
+    [[ ${shut[$p]} == '?' ]] && { why="cp changes the permissions of $p before it gets to ${1##*/}"; return 1; }
+    [[ -e $1 || ${built[$1]} ]] || { _owl_fails "cp makes $p read-only like ${shut[$p]}, so ${1##*/} cannot go into it"; return 1; }
+  done; return 0
 }
 _owl_tidy() { # path : without /, // and . where they say nothing, into tidy
   local p rest=$1/; tidy=

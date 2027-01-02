@@ -130,6 +130,7 @@ One line for each choice, newest last.
 - `tar` options are looked up word by word, because a file after `--` may be called `--occurrence`.
 - `mv`, `cp` and `install` share one function that asks the same questions in the same order as `copy_internal()` in coreutils, because the tools share that code too.
 - Several names with `-b`, `-u`, `-l`, `-s`, `--parents` and the like get a preview only when they have nothing to do with each other. Otherwise the order decides, and the answer is "no preview".
+- `cp --parents` gives each new folder the permissions of the original after the first file. In a copy of a read-only folder the next files fail, and the preview names them. Where `-p` changes a folder that was already there, it declines.
 - Whether an option exists here is read from the command's own `--help`, not from its version number, because distributions add options to older versions.
 - A backup is shown as "keeps the old b.log as b.log~" and not as a move, because people want to know that nothing is lost.
 - coreutils 9.1, as in Debian 12, puts a simple backup of a file in another folder into the folder you are in. There the preview declines and says so, by version number, because `--help` says nothing about a bug.
