@@ -2470,6 +2470,7 @@ def one(job):
         ran = sh(D, bare + c, answer='y\n' * 99, root=root, env=env)
     asked = re.search('(rm: (remove|descend into)|(mv|cp|ln): (overwrite|replace|unwritable)) ', errors := ran.stderr) or k.startswith('tar') and re.search("^(add|extract) .*\\?", ran.stdout + ran.stderr, re.M)
     if k in PACKERS:
+        ran.stdout = re.sub(r'\x1b\][^\x07\x1b]*(\x07|\x1b\\)', '', ran.stdout)  # run0 tells the terminal who runs the command, on the line of the question
         asked = re.search(r'do you wish to overwrite|overwrite \(y/n\)|Proceed\? |^replace .*\[y\]es|Enter password', ran.stdout, re.M)
         errors += re.sub('^(y\r?\n)+', '', ran.stdout)[-600:]
     if k.startswith('tar') or k in PACKERS:
