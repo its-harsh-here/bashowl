@@ -311,7 +311,7 @@ _owl_shift() { # source target : mv of one thing
   [[ ! $dir && $td && ! $bak$exch ]] && { _owl_fails "$t is a folder, so mv will refuse"; return 1; }
   if [[ $there && $bak ]] && _owl_risky; then return 1; fi
   if [[ $dir && ( ! -L $t || ! $there ) ]]; then
-    p=$(realpath -m -- "$s"); [[ "$(realpath -m -- "$t")/" == "$p"/* ]] && { _owl_fails "$s cannot go inside itself, so mv will refuse"; return 1; }
+    p=$(realpath -m -- "$s"); [[ "$(realpath -m -- "$t")/" == "$p"/* ]] && { [[ $bak && $there ]] && why="mv moves $t aside before it finds that $s cannot go inside itself" || _owl_fails "$s cannot go inside itself, so mv will refuse"; return 1; }
   fi
   if [[ $exch && $td ]]; then p=$(realpath -m -- "$t"); [[ "$(realpath -m -- "$bare")/" == "$p"/* ]] && { _owl_fails "$s is inside $t, so they cannot change places"; return 1; }; fi
   [[ $bak && $td && "$(realpath -m -- "$bare")/" == "$(realpath -m -- "$t")"/* ]] && { why="$s is inside $t, and some versions of mv move that aside and then stop"; return 1; }

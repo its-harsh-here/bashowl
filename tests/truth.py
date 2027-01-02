@@ -1891,6 +1891,7 @@ KNOWN_DECLINED = {  # And these get no preview, because the answer isn't clear
         'LC_ALL=C sed -i 1d a.log',
     ],
     'mv': [
+        'mv -i -b -T src src/inc', 'mv -b -T src src/main.c', 'mv --backup=numbered src src/inc -T',  # the backup is made, and then mv stops
         'mv -i --backup=t link/. src/',
         'mv -T -b src/inc src',
         'mv -T --backup=t a.log src/ || cp a.log new.txt',
